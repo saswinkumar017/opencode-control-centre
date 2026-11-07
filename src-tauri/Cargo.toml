@@ -1,0 +1,28 @@
+[package]
+name = "opencode-control-centre"
+version = "1.0.0"
+description = "OpenCode Control Centre — unified desktop control panel for every OpenCode installation"
+authors = ["OpenCode Control Centre"]
+edition = "2021"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+walkdir = "2"
+dirs = "5"
+regex = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "abort"

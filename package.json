@@ -1,0 +1,20 @@
+{
+  "name": "opencode-control-centre",
+  "version": "1.0.0",
+  "description": "OpenCode Control Centre - unified desktop control panel for all OpenCode versions",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "private": "true",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.4"
+  }
+}

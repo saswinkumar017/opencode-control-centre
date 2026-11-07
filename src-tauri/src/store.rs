@@ -1,0 +1,159 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Per-user application data directory, e.g. %APPDATA%/opencode-control-centre
+pub fn app_data_dir() -> PathBuf {
+    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("opencode-control-centre")
+}
+
+pub fn ensure_app_dirs() -> std::io::Result<PathBuf> {
+    let dir = app_data_dir();
+    fs::create_dir_all(dir.join("backups"))?;
+    fs::create_dir_all(dir.join("recycle"))?;
+    fs::create_dir_all(dir.join("launchers"))?;
+    Ok(dir)
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Pin {
+    pub path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub added: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Recent {
+    pub path: String,
+    pub version: String,
+    pub at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct Settings {
+    #[serde(default = "d_theme")]
+    pub theme: String,
+    #[serde(default = "d_accent")]
+    pub accent: String,
+    #[serde(default = "d_terminal")]
+    pub terminal: String,
+    #[serde(default = "d_auto")]
+    pub default_version: String,
+    #[serde(default = "d_true")]
+    pub close_to_tray: bool,
+    #[serde(default = "d_true")]
+    pub shortcut_enabled: bool,
+    #[serde(default = "d_true")]
+    pub record_recents: bool,
+    #[serde(default = "d_true")]
+    pub auto_rebuild_index: bool,
+    #[serde(default)]
+    pub scan_roots: Vec<String>,
+}
+
+fn d_theme() -> String { "dark".into() }
+fn d_accent() -> String { "amber".into() }
+fn d_terminal() -> String { "auto".into() }
+fn d_auto() -> String { "auto".into() }
+fn d_true() -> bool { true }
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: d_theme(),
+            accent: d_accent(),
+            terminal: d_terminal(),
+            default_version: d_auto(),
+            close_to_tray: true,
+            shortcut_enabled: true,
+            record_recents: true,
+            auto_rebuild_index: true,
+            scan_roots: Vec::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct StoreData {
+    #[serde(default)]
+    pub pins: Vec<Pin>,
+    #[serde(default)]
+    pub recents: Vec<Recent>,
+    #[serde(default)]
+    pub settings: Settings,
+    #[serde(default)]
+    pub aliases: HashMap<String, String>,
+}
+
+impl StoreData {
+    pub fn load(path: &PathBuf) -> Self {
+        match fs::read_to_string(path) {
+            Ok(raw) => match serde_json::from_str::<StoreData>(&raw) {
+                Ok(data) => data,
+                Err(_) => Self::default(),
+            },
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn save(&self, path: &PathBuf) -> Result<(), String> {
+        let tmp = path.with_extension("json.tmp");
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(&tmp, json).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+pub struct AppState {
+    pub store: Mutex<StoreData>,
+    pub index: Mutex<crate::indexf::IndexStore>,
+    pub store_path: PathBuf,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let _ = ensure_app_dirs();
+        let store_path = app_data_dir().join("store.json");
+        let store = StoreData::load(&store_path);
+        let index_path = app_data_dir().join("index.json");
+        let index = crate::indexf::IndexStore::load(&index_path);
+        Self {
+            store: Mutex::new(store),
+            index: Mutex::new(index),
+            store_path,
+        }
+    }
+
+    pub fn save_store(&self) -> Result<(), String> {
+        let guard = self.store.lock().map_err(|e| e.to_string())?;
+        guard.save(&self.store_path)
+    }
+}
+
+/// Sanitise an arbitrary id/name into a filesystem-safe token.
+pub fn sanitize_token(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.trim().chars() {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+            out.push(c.to_ascii_lowercase());
+        } else if c == ' ' || c == '.' {
+            out.push('-');
+        }
+    }
+    let collapsed = out.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    if collapsed.is_empty() { "item".into() } else { collapsed }
+}

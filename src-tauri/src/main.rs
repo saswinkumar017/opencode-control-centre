@@ -1,0 +1,701 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod configf;
+mod detect;
+mod indexf;
+mod launch;
+mod store;
+
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use store::{AppState, Pin, Recent, Settings, now_secs};
+use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+const SHORTCUT_LABEL: &str = "Ctrl+Shift+Space";
+
+fn shortcut() -> Shortcut {
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
+}
+
+// ---------- helpers ----------
+
+fn aliases_and_default(state: &State<'_, AppState>) -> (std::collections::HashMap<String, String>, String) {
+    let s = state.store.lock().unwrap();
+    let default = if s.settings.default_version == "auto" {
+        // Auto → most recently launched version, else "auto" (first detected wins).
+        s.recents
+            .iter()
+            .max_by_key(|r| r.at)
+            .map(|r| r.version.clone())
+            .unwrap_or_else(|| "auto".to_string())
+    } else {
+        s.settings.default_version.clone()
+    };
+    (s.aliases.clone(), default)
+}
+
+fn effective_roots(settings: &Settings) -> Vec<String> {
+    if settings.scan_roots.is_empty() {
+        indexf::default_scan_roots()
+    } else {
+        settings.scan_roots.clone()
+    }
+}
+
+fn find_version(state: &State<'_, AppState>, id: &str) -> Result<detect::VersionInfo, String> {
+    let (aliases, default) = aliases_and_default(state);
+    detect::light_versions(&aliases, &default)
+        .into_iter()
+        .find(|v| v.id.eq_ignore_ascii_case(id))
+        .ok_or_else(|| format!("OpenCode installation '{}' was not found on PATH", id))
+}
+
+fn show_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_window(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        match w.is_focused() {
+            Ok(true) => {
+                let _ = w.hide();
+            }
+            _ => {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }
+    }
+}
+
+fn quit_app(app: &tauri::AppHandle) {
+    app.exit(0);
+}
+
+fn rebuild_index_blocking(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let roots = {
+        let s = state.store.lock().unwrap();
+        effective_roots(&s.settings)
+    };
+    let fresh = indexf::scan_roots(&roots);
+    let index_path = store::app_data_dir().join("index.json");
+    let baked_roots = fresh.roots.clone();
+    if let Ok(mut idx) = state.index.lock() {
+        *idx = fresh;
+        let _ = idx.save(&index_path);
+    }
+    let _ = app.emit("index-rebuilt", json!({ "roots": baked_roots }));
+}
+
+// ---------- info & settings ----------
+
+#[tauri::command]
+fn app_info() -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "platform": std::env::consts::OS,
+        "data_dir": store::app_data_dir().to_string_lossy(),
+        "store_path": store::app_data_dir().join("store.json").to_string_lossy(),
+        "backups_dir": store::app_data_dir().join("backups").to_string_lossy(),
+        "shortcut": SHORTCUT_LABEL,
+    })
+}
+
+#[tauri::command]
+fn detect_versions(state: State<'_, AppState>) -> Result<Vec<detect::VersionInfo>, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    Ok(detect::detect_versions(&aliases, &default))
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Settings {
+    state.store.lock().unwrap().settings.clone()
+}
+
+#[tauri::command]
+fn update_settings(app: tauri::AppHandle, state: State<'_, AppState>, patch: Value) -> Result<Settings, String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    let mut settings = s.settings.clone();
+
+    let str_field = |v: &Value, name: &str| -> Result<String, String> {
+        v.as_str().map(|x| x.trim().to_string()).ok_or_else(|| format!("'{}' must be a string", name))
+    };
+    let bool_field = |v: &Value, name: &str| -> Result<bool, String> {
+        v.as_bool().ok_or_else(|| format!("'{}' must be a boolean", name))
+    };
+
+    if let Some(v) = patch.get("theme") {
+        let t = str_field(v, "theme")?;
+        if !["dark", "light", "system"].contains(&t.as_str()) {
+            return Err("theme must be dark, light or system".into());
+        }
+        settings.theme = t;
+    }
+    if let Some(v) = patch.get("accent") {
+        let a = str_field(v, "accent")?;
+        if !["amber", "teal", "blue", "violet", "green", "rose"].contains(&a.as_str()) {
+            return Err("unknown accent colour".into());
+        }
+        settings.accent = a;
+    }
+    if let Some(v) = patch.get("terminal") {
+        let t = str_field(v, "terminal")?;
+        if !["auto", "wt", "powershell", "cmd"].contains(&t.as_str()) {
+            return Err("terminal must be auto, wt, powershell or cmd".into());
+        }
+        settings.terminal = t;
+    }
+    if let Some(v) = patch.get("default_version") {
+        settings.default_version = str_field(v, "default_version")?;
+    }
+    if let Some(v) = patch.get("close_to_tray") {
+        settings.close_to_tray = bool_field(v, "close_to_tray")?;
+    }
+    if let Some(v) = patch.get("shortcut_enabled") {
+        settings.shortcut_enabled = bool_field(v, "shortcut_enabled")?;
+    }
+    if let Some(v) = patch.get("record_recents") {
+        settings.record_recents = bool_field(v, "record_recents")?;
+    }
+    if let Some(v) = patch.get("auto_rebuild_index") {
+        settings.auto_rebuild_index = bool_field(v, "auto_rebuild_index")?;
+    }
+    if let Some(v) = patch.get("scan_roots") {
+        let arr = v.as_array().ok_or_else(|| "scan_roots must be an array of strings".to_string())?;
+        let mut roots = Vec::new();
+        for item in arr {
+            let p = str_field(item, "scan_roots[]")?;
+            if !p.is_empty() {
+                roots.push(p);
+            }
+        }
+        settings.scan_roots = roots;
+    }
+
+    let shortcut_changed = s.settings.shortcut_enabled != settings.shortcut_enabled;
+    s.settings = settings.clone();
+    drop(s);
+    state.save_store()?;
+
+    if shortcut_changed {
+        if settings.shortcut_enabled {
+            let _ = app.global_shortcut().register(shortcut());
+        } else {
+            let _ = app.global_shortcut().unregister(shortcut());
+        }
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+fn reset_settings(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Settings, String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    let shortcut_was_on = s.settings.shortcut_enabled;
+    s.settings = Settings::default();
+    let settings = s.settings.clone();
+    drop(s);
+    state.save_store()?;
+    if shortcut_was_on != settings.shortcut_enabled {
+        if settings.shortcut_enabled {
+            let _ = app.global_shortcut().register(shortcut());
+        } else {
+            let _ = app.global_shortcut().unregister(shortcut());
+        }
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+fn set_alias(state: State<'_, AppState>, version_id: String, alias: String) -> Result<(), String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    let alias = alias.trim().to_string();
+    if alias.is_empty() {
+        s.aliases.remove(&version_id.to_ascii_lowercase());
+    } else {
+        s.aliases.insert(version_id.to_ascii_lowercase(), alias);
+    }
+    drop(s);
+    state.save_store()
+}
+
+// ---------- pins & recents ----------
+
+#[tauri::command]
+fn list_pins(state: State<'_, AppState>) -> Vec<Pin> {
+    state.store.lock().unwrap().pins.clone()
+}
+
+#[tauri::command]
+fn add_pin(state: State<'_, AppState>, path: String, label: Option<String>) -> Result<Vec<Pin>, String> {
+    if !PathBuf::from(&path).is_dir() {
+        return Err(format!("Folder does not exist: {}", path));
+    }
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    if !s.pins.iter().any(|p| p.path.eq_ignore_ascii_case(&path)) {
+        s.pins.push(Pin { path, label, added: now_secs() });
+    }
+    let pins = s.pins.clone();
+    drop(s);
+    state.save_store()?;
+    Ok(pins)
+}
+
+#[tauri::command]
+fn remove_pin(state: State<'_, AppState>, path: String) -> Result<Vec<Pin>, String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    s.pins.retain(|p| !p.path.eq_ignore_ascii_case(&path));
+    let pins = s.pins.clone();
+    drop(s);
+    state.save_store()?;
+    Ok(pins)
+}
+
+#[tauri::command]
+fn list_recents(state: State<'_, AppState>) -> Vec<Recent> {
+    let mut r = state.store.lock().unwrap().recents.clone();
+    r.sort_by(|a, b| b.at.cmp(&a.at));
+    r
+}
+
+#[tauri::command]
+fn clear_recents(state: State<'_, AppState>) -> Result<(), String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    s.recents.clear();
+    drop(s);
+    state.save_store()
+}
+
+// ---------- folder index & search ----------
+
+#[tauri::command]
+fn index_stats(state: State<'_, AppState>) -> indexf::IndexStats {
+    let (idx, roots) = {
+        let s = state.store.lock().unwrap();
+        let roots = effective_roots(&s.settings);
+        let idx = state.index.lock().unwrap();
+        (idx.clone(), roots)
+    };
+    indexf::stats(&idx, &roots)
+}
+
+#[tauri::command]
+async fn rebuild_index(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<indexf::IndexStats, String> {
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    let fresh = tauri::async_runtime::spawn_blocking(move || indexf::scan_roots(&roots))
+        .await
+        .map_err(|e| e.to_string())?;
+    let baked_roots = fresh.roots.clone();
+    let index_path = store::app_data_dir().join("index.json");
+    {
+        let mut idx = state.index.lock().map_err(|e| e.to_string())?;
+        *idx = fresh;
+        idx.save(&index_path)?;
+    }
+    let _ = app.emit("index-rebuilt", json!({ "roots": baked_roots }));
+    let idx = state.index.lock().map_err(|e| e.to_string())?;
+    Ok(indexf::stats(&idx, &baked_roots))
+}
+
+#[tauri::command]
+fn search_folders(state: State<'_, AppState>, query: String, limit: Option<usize>) -> Vec<indexf::FolderHit> {
+    let pins = {
+        let s = state.store.lock().unwrap();
+        s.pins.iter().map(|p| p.path.clone()).collect::<Vec<_>>()
+    };
+    let idx = state.index.lock().unwrap();
+    indexf::search(&idx, &query, &pins, limit.unwrap_or(40))
+}
+
+// ---------- MCP commands ----------
+
+#[tauri::command]
+fn list_mcps(state: State<'_, AppState>) -> Vec<configf::McpRow> {
+    let (aliases, default) = aliases_and_default(&state);
+    configf::list_mcps(&aliases, &default)
+}
+
+#[tauri::command]
+fn toggle_mcp(state: State<'_, AppState>, version_id: String, name: String, enable: bool) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    configf::toggle_mcp(&v, &name, enable)
+}
+
+#[tauri::command]
+fn install_mcp(state: State<'_, AppState>, name: String, target_ids: Vec<String>) -> Result<usize, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::install_mcp(&versions, &target_ids, &name)
+}
+
+#[tauri::command]
+fn add_mcp(state: State<'_, AppState>, name: String, entry: Value, target_ids: Vec<String>) -> Result<usize, String> {
+    if target_ids.is_empty() {
+        return Err("Pick at least one target version".into());
+    }
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::add_mcp(&versions, &target_ids, &name, entry)
+}
+
+#[tauri::command]
+fn remove_mcp(state: State<'_, AppState>, name: String, target_ids: Vec<String>) -> Result<usize, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::remove_mcp(&versions, &target_ids, &name)
+}
+
+#[tauri::command]
+fn get_mcp_entry(state: State<'_, AppState>, version_id: String, name: String) -> Result<String, String> {
+    let v = find_version(&state, &version_id)?;
+    configf::get_mcp_entry(&v, &name)
+}
+
+#[tauri::command]
+fn save_mcp_entry(state: State<'_, AppState>, version_id: String, name: String, json_text: String) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    configf::save_mcp_entry(&v, &name, &json_text)
+}
+
+// ---------- skills commands ----------
+
+#[tauri::command]
+fn list_skills(state: State<'_, AppState>) -> Vec<configf::SkillRow> {
+    let (aliases, default) = aliases_and_default(&state);
+    configf::list_skills(&aliases, &default)
+}
+
+#[tauri::command]
+fn install_skill_path(state: State<'_, AppState>, source_path: String, target_ids: Vec<String>) -> Result<usize, String> {
+    if target_ids.is_empty() {
+        return Err("Pick at least one target version".into());
+    }
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::install_skill_from_path(&versions, &target_ids, &source_path)
+}
+
+#[tauri::command]
+fn create_skill(state: State<'_, AppState>, name: String, description: String, body: String, target_ids: Vec<String>) -> Result<usize, String> {
+    if target_ids.is_empty() {
+        return Err("Pick at least one target version".into());
+    }
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::create_skill(&versions, &target_ids, &name, &description, &body)
+}
+
+#[tauri::command]
+fn remove_skill_local(state: State<'_, AppState>, version_id: String, name: String) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    configf::remove_skill_local(&v, &name)
+}
+
+#[tauri::command]
+fn unlink_shared_path(state: State<'_, AppState>, version_id: String, path: String) -> Result<usize, String> {
+    let v = find_version(&state, &version_id)?;
+    configf::unlink_shared_path(&v, &path)
+}
+
+#[tauri::command]
+fn preview_skill(path: String) -> Result<String, String> {
+    configf::preview_skill(&path)
+}
+
+// ---------- config raw edit & backups ----------
+
+#[tauri::command]
+fn get_config_raw(state: State<'_, AppState>, version_id: String) -> Result<String, String> {
+    let v = find_version(&state, &version_id)?;
+    std::fs::read_to_string(&v.config_file).map_err(|e| format!("Cannot read {}: {}", v.config_file, e))
+}
+
+#[tauri::command]
+fn save_config_raw(state: State<'_, AppState>, version_id: String, text: String) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("Invalid JSON: {}", e))?;
+    if !doc.is_object() {
+        return Err("Config must be a JSON object".into());
+    }
+    configf::save_config_raw_doc(&v, &doc)
+}
+
+#[tauri::command]
+fn backup_all(state: State<'_, AppState>) -> Result<usize, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::backup_all(&versions)
+}
+
+#[tauri::command]
+fn list_backups() -> Vec<configf::BackupInfo> {
+    configf::list_backups()
+}
+
+#[tauri::command]
+fn restore_backup(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::restore_backup(&versions, &id)
+}
+
+#[tauri::command]
+fn open_backups_dir() -> Result<(), String> {
+    launch::open_with_os(&store::app_data_dir().join("backups").to_string_lossy())
+}
+
+// ---------- launch & shell ----------
+
+#[tauri::command]
+fn launch_opencode(state: State<'_, AppState>, version_id: String, folder: String, args: Option<String>) -> Result<(), String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let v = versions
+        .iter()
+        .find(|v| v.id.eq_ignore_ascii_case(&version_id))
+        .ok_or_else(|| format!("OpenCode installation '{}' was not found on PATH", version_id))?;
+    let terminal = state.store.lock().map_err(|e| e.to_string())?.settings.terminal.clone();
+    launch::launch_opencode(&v.binary, &v.kind, &folder, args.as_deref().unwrap_or(""), &terminal)?;
+
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    if s.settings.record_recents {
+        s.recents.retain(|r| !(r.path.eq_ignore_ascii_case(&folder) && r.version == v.id));
+        s.recents.push(Recent { path: folder, version: v.id.clone(), at: now_secs() });
+        s.recents.sort_by(|a, b| b.at.cmp(&a.at));
+        s.recents.truncate(40);
+    }
+    drop(s);
+    let _ = state.save_store();
+    Ok(())
+}
+
+#[tauri::command]
+fn launch_terminal(state: State<'_, AppState>, folder: String) -> Result<(), String> {
+    let terminal = state.store.lock().map_err(|e| e.to_string())?.settings.terminal.clone();
+    launch::launch_terminal(&folder, &terminal)
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    launch::open_with_os(&path)
+}
+
+#[tauri::command]
+fn open_config_folder(state: State<'_, AppState>, version_id: String) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    launch::open_with_os(&v.config_dir)
+}
+
+#[tauri::command]
+fn open_config_file(state: State<'_, AppState>, version_id: String) -> Result<(), String> {
+    let v = find_version(&state, &version_id)?;
+    launch::open_with_os(&v.config_file)
+}
+
+#[tauri::command]
+fn open_data_dir() -> Result<(), String> {
+    launch::open_with_os(&store::app_data_dir().to_string_lossy())
+}
+
+#[tauri::command]
+fn create_shortcut(state: State<'_, AppState>, version_id: String, folder: String) -> Result<String, String> {
+    let v = find_version(&state, &version_id)?;
+    launch::create_desktop_shortcut(&v.binary, &v.kind, &folder, &v.id)
+}
+
+#[tauri::command]
+fn open_shared_skills_dir(state: State<'_, AppState>) -> Result<(), String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let mut root: Option<PathBuf> = None;
+    for v in &versions {
+        if let Ok(raw) = std::fs::read_to_string(&v.config_file) {
+            if let Ok(doc) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) {
+                if let Some(arr) = doc.get("skills").and_then(|s| s.as_array()) {
+                    for item in arr {
+                        if let Some(p) = item.as_str() {
+                            let pb = PathBuf::from(p);
+                            if pb.is_dir() {
+                                root = Some(pb);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.is_some() {
+            break;
+        }
+    }
+    let target = root.unwrap_or_else(|| {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".config")
+            .join("opencode")
+            .join("skills")
+    });
+    launch::open_with_os(&target.to_string_lossy())
+}
+
+#[tauri::command]
+fn export_settings(state: State<'_, AppState>) -> Result<String, String> {
+    let target_dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let filename = format!("opencode-control-centre-settings-{}.json", now_secs());
+    let dest = target_dir.join(filename);
+    std::fs::copy(&state.store_path, &dest).map_err(|e| e.to_string())?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+// ---------- app entry ----------
+
+fn main() {
+    let state = AppState::new();
+    let shortcut_enabled = state.store.lock().unwrap().settings.shortcut_enabled;
+    let auto_rebuild = state.store.lock().unwrap().settings.auto_rebuild_index;
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            toggle_window(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle_window(app);
+                    }
+                })
+                .build(),
+        )
+        .manage(state)
+        .setup(move |app| {
+            if shortcut_enabled {
+                let _ = app.global_shortcut().register(shortcut());
+            }
+
+            // Hide instead of close → stays available in the tray.
+            if let Some(window) = app.get_webview_window("main") {
+                let window_for_cb = window.clone();
+                window.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        let handle = window_for_cb.app_handle().clone();
+                        let close_to_tray = handle
+                            .state::<AppState>()
+                            .store
+                            .lock()
+                            .map(|s| s.settings.close_to_tray)
+                            .unwrap_or(true);
+                        if close_to_tray {
+                            api.prevent_close();
+                            let _ = window_for_cb.hide();
+                        }
+                    }
+                });
+            }
+
+            // Tray icon with quick actions.
+            let open_i = MenuItemBuilder::with_id("open", "Open Control Centre").build(app)?;
+            let rescan_i = MenuItemBuilder::with_id("rescan", "Rescan Folders Index").build(app)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_i = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+            let menu = MenuBuilder::new(app)
+                .item(&open_i)
+                .item(&rescan_i)
+                .item(&sep)
+                .item(&quit_i)
+                .build()?;
+
+            let _tray = TrayIconBuilder::with_id("main")
+                .icon(tauri::include_image!("icons/32x32.png"))
+                .tooltip("OpenCode Control Centre")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_window(app),
+                    "rescan" => {
+                        let handle = app.clone();
+                        std::thread::spawn(move || rebuild_index_blocking(&handle));
+                    }
+                    "quit" => quit_app(app),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button, button_state, .. } = event {
+                        if button == MouseButton::Left && button_state == MouseButtonState::Up {
+                            toggle_window(tray.app_handle());
+                        }
+                    }
+                })
+                .build(app)?;
+
+            // Warm up the folder index in the background so the first search is instant.
+            if auto_rebuild {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    // small delay so window paint is not blocked
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    rebuild_index_blocking(&handle);
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            detect_versions,
+            get_settings,
+            update_settings,
+            reset_settings,
+            set_alias,
+            list_pins,
+            add_pin,
+            remove_pin,
+            list_recents,
+            clear_recents,
+            index_stats,
+            rebuild_index,
+            search_folders,
+            list_mcps,
+            toggle_mcp,
+            install_mcp,
+            add_mcp,
+            remove_mcp,
+            get_mcp_entry,
+            save_mcp_entry,
+            list_skills,
+            install_skill_path,
+            create_skill,
+            remove_skill_local,
+            unlink_shared_path,
+            preview_skill,
+            get_config_raw,
+            save_config_raw,
+            backup_all,
+            list_backups,
+            restore_backup,
+            open_backups_dir,
+            launch_opencode,
+            launch_terminal,
+            open_path,
+            open_config_folder,
+            open_config_file,
+            open_data_dir,
+            create_shortcut,
+            open_shared_skills_dir,
+            export_settings,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running OpenCode Control Centre");
+}
