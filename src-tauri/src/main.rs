@@ -7,6 +7,7 @@ mod health;
 mod indexf;
 mod launch;
 mod store;
+mod workspace;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -92,6 +93,12 @@ fn rebuild_index_blocking(app: &tauri::AppHandle) {
     if let Ok(mut idx) = state.index.lock() {
         *idx = fresh;
         let _ = idx.save(&index_path);
+    }
+    let fresh_workspace = workspace::scan(&roots);
+    let workspace_path = store::app_data_dir().join("workspace-index.json");
+    if let Ok(mut idx) = state.workspace.lock() {
+        *idx = fresh_workspace;
+        let _ = idx.save(&workspace_path);
     }
     let _ = app.emit("index-rebuilt", json!({ "roots": baked_roots }));
 }
@@ -360,6 +367,65 @@ fn search_folders(state: State<'_, AppState>, query: String, limit: Option<usize
     };
     let idx = state.index.lock().unwrap();
     indexf::search(&idx, &query, &pins, limit.unwrap_or(40))
+}
+
+// ---------- workspace tree & file index ----------
+
+#[tauri::command]
+fn workspace_stats(state: State<'_, AppState>) -> workspace::WorkspaceStats {
+    let roots = {
+        let s = state.store.lock().unwrap();
+        effective_roots(&s.settings)
+    };
+    let idx = state.workspace.lock().unwrap();
+    workspace::stats(&idx, &roots)
+}
+
+#[tauri::command]
+async fn rebuild_workspace_index(state: State<'_, AppState>) -> Result<workspace::WorkspaceStats, String> {
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    let fresh = tauri::async_runtime::spawn_blocking(move || workspace::scan(&roots))
+        .await
+        .map_err(|e| e.to_string())?;
+    let index_path = store::app_data_dir().join("workspace-index.json");
+    {
+        let mut idx = state.workspace.lock().map_err(|e| e.to_string())?;
+        *idx = fresh;
+        idx.save(&index_path)?;
+    }
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    let idx = state.workspace.lock().map_err(|e| e.to_string())?;
+    Ok(workspace::stats(&idx, &roots))
+}
+
+#[tauri::command]
+fn list_workspace_dir(state: State<'_, AppState>, path: String) -> Result<Vec<workspace::TreeEntry>, String> {
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    workspace::list_dir(&path, &roots)
+}
+
+#[tauri::command]
+fn search_workspace(state: State<'_, AppState>, query: String, limit: Option<usize>) -> Vec<workspace::FileHit> {
+    let idx = state.workspace.lock().unwrap();
+    workspace::search(&idx, &query, limit.unwrap_or(80))
+}
+
+#[tauri::command]
+fn workspace_agents_path(state: State<'_, AppState>, folder: String) -> Result<String, String> {
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    workspace::agents_path(&folder, &roots)
 }
 
 // ---------- MCP commands ----------
@@ -831,6 +897,11 @@ fn main() {
             index_stats,
             rebuild_index,
             search_folders,
+            workspace_stats,
+            rebuild_workspace_index,
+            list_workspace_dir,
+            search_workspace,
+            workspace_agents_path,
             list_mcps,
             toggle_mcp,
             install_mcp,

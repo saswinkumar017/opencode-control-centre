@@ -138,6 +138,7 @@ impl StoreData {
 pub struct AppState {
     pub store: Mutex<StoreData>,
     pub index: Mutex<crate::indexf::IndexStore>,
+    pub workspace: Mutex<crate::workspace::WorkspaceIndex>,
     pub store_path: PathBuf,
 }
 
@@ -148,9 +149,12 @@ impl AppState {
         let store = StoreData::load(&store_path);
         let index_path = app_data_dir().join("index.json");
         let index = crate::indexf::IndexStore::load(&index_path);
+        let workspace_path = app_data_dir().join("workspace-index.json");
+        let workspace = crate::workspace::WorkspaceIndex::load(&workspace_path);
         Self {
             store: Mutex::new(store),
             index: Mutex::new(index),
+            workspace: Mutex::new(workspace),
             store_path,
         }
     }

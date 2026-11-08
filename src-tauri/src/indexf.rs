@@ -171,9 +171,14 @@ fn is_hidden_name(name: &str) -> bool {
     name.starts_with('.') || name.starts_with('$')
 }
 
+/// Shared with the workspace indexer so both indexes agree on junk folders.
+pub(crate) fn is_junk_dir(name: &str) -> bool {
+    SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(name))
+}
+
 fn should_skip(entry: &DirEntry) -> bool {
     let name = entry.file_name().to_string_lossy();
-    SKIP_DIRS.iter().any(|s| s.eq_ignore_ascii_case(&name)) || is_hidden_name(&name)
+    is_junk_dir(&name) || is_hidden_name(&name)
 }
 
 fn has_project_marker(dir: &Path) -> bool {
@@ -266,7 +271,7 @@ pub fn stats(store: &IndexStore, effective_roots: &[String]) -> IndexStats {
 
 /// Subsequence score: returns Some(score) when `needle` is a subsequence of
 /// `haystack`, weighted by compactness. All callers lowercase first.
-fn subseq_score(haystack: &str, needle: &str) -> Option<i64> {
+pub(crate) fn subseq_score(haystack: &str, needle: &str) -> Option<i64> {
     if needle.is_empty() {
         return Some(0);
     }
