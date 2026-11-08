@@ -134,6 +134,20 @@ fn is_under(path: &str, root: &str) -> bool {
     p == r || p.starts_with(&format!("{r}\\"))
 }
 
+/// Windows canonicalisation returns extended-length paths (`\\?\N:\...`).
+/// They are valid for filesystem access but noisy in the UI, so strip the
+/// verbatim prefix from every path handed back to the frontend.
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text
+    }
+}
+
 fn ensure_within(path: &Path, roots: &[String]) -> Result<PathBuf, String> {
     let canon = fs::canonicalize(path).map_err(|_| "Folder does not exist".to_string())?;
     let text = canon.to_string_lossy().to_string();
@@ -279,7 +293,7 @@ pub fn list_dir(path: &str, roots: &[String]) -> Result<Vec<TreeEntry>, String> 
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
         let name = entry.file_name().to_string_lossy().to_string();
         out.push(TreeEntry {
-            path: child.to_string_lossy().to_string(),
+            path: display_path(&child),
             name: name.clone(),
             kind: if is_dir { "dir" } else { "file" }.into(),
             size: if is_dir {
@@ -306,7 +320,7 @@ pub fn agents_path(folder: &str, roots: &[String]) -> Result<String, String> {
     if !dir.is_dir() {
         return Err("Selected path is not a folder".into());
     }
-    Ok(dir.join("AGENTS.md").to_string_lossy().to_string())
+    Ok(display_path(&dir.join("AGENTS.md")))
 }
 
 /// Fuzzy search over indexed file and folder names. Empty queries stay empty so
@@ -400,6 +414,16 @@ mod tests {
             size: 1,
             modified: 1,
         }
+    }
+
+    #[test]
+    fn paths_returned_to_the_ui_strip_verbatim_prefix() {
+        assert_eq!(display_path(Path::new(r"\\?\N:\Projects\app")), r"N:\Projects\app");
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\server\share\app")),
+            r"\\server\share\app"
+        );
+        assert_eq!(display_path(Path::new(r"N:\Projects\app")), r"N:\Projects\app");
     }
 
     #[test]
