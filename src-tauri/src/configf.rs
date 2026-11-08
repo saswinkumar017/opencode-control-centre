@@ -1,5 +1,5 @@
 use crate::detect;
-use crate::store::{app_data_dir, sanitize_token, now_secs};
+use crate::store::{app_data_dir, now_secs, sanitize_token};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -61,7 +61,13 @@ fn chrono_stamp() -> String {
         let dim = match m {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            2 => if leap { 29 } else { 28 },
+            2 => {
+                if leap {
+                    29
+                } else {
+                    28
+                }
+            }
             _ => 30,
         } as i64;
         if days_since_epoch < dim {
@@ -111,7 +117,12 @@ where
 /// Get a mutable handle to the MCP container plus its layout.
 /// v2 stores servers under `mcp.servers`, v1 stores them directly under `mcp`.
 fn mcp_container_mut(doc: &mut Value) -> (&mut Map<String, Value>, &'static str) {
-    if doc.get("mcp").and_then(|m| m.get("servers")).map(|s| s.is_object()).unwrap_or(false) {
+    if doc
+        .get("mcp")
+        .and_then(|m| m.get("servers"))
+        .map(|s| s.is_object())
+        .unwrap_or(false)
+    {
         let servers = doc.get_mut("mcp").unwrap().get_mut("servers").unwrap();
         return (servers.as_object_mut().unwrap(), "v2");
     }
@@ -138,7 +149,13 @@ fn mcp_preview(entry: &Value) -> (String, String) {
         .get("type")
         .and_then(|t| t.as_str())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| if entry.get("url").is_some() { "remote".into() } else { "local".into() });
+        .unwrap_or_else(|| {
+            if entry.get("url").is_some() {
+                "remote".into()
+            } else {
+                "local".into()
+            }
+        });
     let preview = if let Some(cmd) = entry.get("command").and_then(|c| c.as_array()) {
         let parts: Vec<String> = cmd.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
         let joined = parts.join(" ");
@@ -155,7 +172,10 @@ fn mcp_preview(entry: &Value) -> (String, String) {
     (ty, preview)
 }
 
-fn get_versions(aliases: &std::collections::HashMap<String, String>, default_version: &str) -> Vec<detect::VersionInfo> {
+fn get_versions(
+    aliases: &std::collections::HashMap<String, String>,
+    default_version: &str,
+) -> Vec<detect::VersionInfo> {
     detect::light_versions(aliases, default_version)
 }
 
@@ -184,7 +204,11 @@ pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_ve
     let mut docs: Vec<Option<Value>> = Vec::new();
 
     for v in &versions {
-        let doc = if v.has_config { load_doc(Path::new(&v.config_file)).ok() } else { None };
+        let doc = if v.has_config {
+            load_doc(Path::new(&v.config_file)).ok()
+        } else {
+            None
+        };
         if let Some(d) = &doc {
             if let Some(map) = mcp_container_immut(d) {
                 union.extend(map.keys().cloned());
@@ -208,18 +232,35 @@ pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_ve
                             first_preview = preview.clone();
                         }
                         McpCell {
-                            state: if entry_enabled(entry) { "enabled".into() } else { "disabled".into() },
+                            state: if entry_enabled(entry) {
+                                "enabled".into()
+                            } else {
+                                "disabled".into()
+                            },
                             kind: ty,
                             preview,
                         }
                     }
-                    None => McpCell { state: "missing".into(), kind: "local".into(), preview: String::new() },
+                    None => McpCell {
+                        state: "missing".into(),
+                        kind: "local".into(),
+                        preview: String::new(),
+                    },
                 },
-                None => McpCell { state: "missing".into(), kind: "local".into(), preview: String::new() },
+                None => McpCell {
+                    state: "missing".into(),
+                    kind: "local".into(),
+                    preview: String::new(),
+                },
             };
             per_version.insert(v.id.clone(), cell);
         }
-        rows.push(McpRow { name, kind: first_type, preview: first_preview, per_version });
+        rows.push(McpRow {
+            name,
+            kind: first_type,
+            preview: first_preview,
+            per_version,
+        });
     }
     rows
 }
@@ -267,12 +308,20 @@ pub fn install_mcp(versions: &[detect::VersionInfo], target_ids: &[String], name
 fn validate_mcp_name(name: &str) -> Result<(), String> {
     let re = Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$").unwrap();
     if !re.is_match(name) {
-        return Err("Name must start with a letter/digit and contain only letters, digits, '.', '_' or '-' (max 64 chars)".into());
+        return Err(
+            "Name must start with a letter/digit and contain only letters, digits, '.', '_' or '-' (max 64 chars)"
+                .into(),
+        );
     }
     Ok(())
 }
 
-pub fn add_mcp(versions: &[detect::VersionInfo], target_ids: &[String], name: &str, mut entry: Value) -> Result<usize, String> {
+pub fn add_mcp(
+    versions: &[detect::VersionInfo],
+    target_ids: &[String],
+    name: &str,
+    mut entry: Value,
+) -> Result<usize, String> {
     validate_mcp_name(name)?;
     if !entry.is_object() {
         return Err("MCP entry must be a JSON object".into());
@@ -280,13 +329,23 @@ pub fn add_mcp(versions: &[detect::VersionInfo], target_ids: &[String], name: &s
     let is_remote = entry.get("url").map(|u| u.is_string()).unwrap_or(false)
         || entry.get("type").and_then(|t| t.as_str()) == Some("remote");
     if is_remote {
-        if entry.get("url").and_then(|u| u.as_str()).map(|s| s.trim().is_empty()).unwrap_or(true) {
+        if entry
+            .get("url")
+            .and_then(|u| u.as_str())
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
             return Err("Remote MCP requires a non-empty 'url'".into());
         }
         entry["type"] = Value::String("remote".into());
     } else {
         match entry.get("command").and_then(|c| c.as_array()) {
-            Some(cmd) if !cmd.is_empty() && cmd.iter().all(|c| c.is_string() && !c.as_str().unwrap_or("").trim().is_empty()) => {
+            Some(cmd)
+                if !cmd.is_empty()
+                    && cmd
+                        .iter()
+                        .all(|c| c.is_string() && !c.as_str().unwrap_or("").trim().is_empty()) =>
+            {
                 entry["type"] = Value::String("local".into());
             }
             _ => return Err("Local MCP requires 'command' as a non-empty array of strings".into()),
@@ -338,8 +397,8 @@ pub fn get_mcp_entry(version: &detect::VersionInfo, name: &str) -> Result<String
 
 pub fn save_mcp_entry(version: &detect::VersionInfo, name: &str, json_text: &str) -> Result<(), String> {
     validate_mcp_name(name)?;
-    let entry: Value = serde_json::from_str(json_text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Invalid JSON: {}", e))?;
+    let entry: Value =
+        serde_json::from_str(json_text.trim_start_matches('\u{feff}')).map_err(|e| format!("Invalid JSON: {}", e))?;
     if !entry.is_object() {
         return Err("MCP entry must be a JSON object".into());
     }
@@ -385,7 +444,9 @@ fn linked_paths(doc: &Value) -> Vec<PathBuf> {
 
 fn skill_description(skill_dir: &Path) -> String {
     let file = skill_dir.join("SKILL.md");
-    let Ok(raw) = fs::read_to_string(&file) else { return String::new() };
+    let Ok(raw) = fs::read_to_string(&file) else {
+        return String::new();
+    };
     let raw: String = raw.chars().take(8192).collect();
     let mut in_fm = false;
     for line in raw.lines() {
@@ -434,7 +495,10 @@ pub fn list_skills(aliases: &std::collections::HashMap<String, String>, default_
         }
         union.extend(local_map.keys().cloned());
         union.extend(shared_map.keys().cloned());
-        per_ver.push(PerVer { local: local_map, shared: shared_map });
+        per_ver.push(PerVer {
+            local: local_map,
+            shared: shared_map,
+        });
     }
 
     let mut rows = Vec::new();
@@ -446,18 +510,31 @@ pub fn list_skills(aliases: &std::collections::HashMap<String, String>, default_
                 if description.is_empty() {
                     description = skill_description(p);
                 }
-                SkillCell { state: "local".into(), path: p.to_string_lossy().to_string() }
+                SkillCell {
+                    state: "local".into(),
+                    path: p.to_string_lossy().to_string(),
+                }
             } else if let Some(p) = pv.shared.get(&name) {
                 if description.is_empty() {
                     description = skill_description(p);
                 }
-                SkillCell { state: "shared".into(), path: p.to_string_lossy().to_string() }
+                SkillCell {
+                    state: "shared".into(),
+                    path: p.to_string_lossy().to_string(),
+                }
             } else {
-                SkillCell { state: "missing".into(), path: String::new() }
+                SkillCell {
+                    state: "missing".into(),
+                    path: String::new(),
+                }
             };
             per_version.insert(v.id.clone(), cell);
         }
-        rows.push(SkillRow { name, description, per_version });
+        rows.push(SkillRow {
+            name,
+            description,
+            per_version,
+        });
     }
     rows
 }
@@ -488,7 +565,11 @@ fn move_to_recycle(src: &Path, version_id: &str, name: &str) -> Result<(), Strin
     fs::remove_dir_all(src).map_err(|e| e.to_string())
 }
 
-pub fn install_skill_from_path(versions: &[detect::VersionInfo], target_ids: &[String], source: &str) -> Result<usize, String> {
+pub fn install_skill_from_path(
+    versions: &[detect::VersionInfo],
+    target_ids: &[String],
+    source: &str,
+) -> Result<usize, String> {
     let src = PathBuf::from(source);
     if !src.is_dir() {
         return Err(format!("'{}' is not a folder", source));
@@ -516,7 +597,13 @@ pub fn install_skill_from_path(versions: &[detect::VersionInfo], target_ids: &[S
     Ok(count)
 }
 
-pub fn create_skill(versions: &[detect::VersionInfo], target_ids: &[String], name: &str, description: &str, body: &str) -> Result<usize, String> {
+pub fn create_skill(
+    versions: &[detect::VersionInfo],
+    target_ids: &[String],
+    name: &str,
+    description: &str,
+    body: &str,
+) -> Result<usize, String> {
     let slug = sanitize_token(name);
     let title = name.trim();
     let one_line: String = description.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -528,7 +615,11 @@ pub fn create_skill(versions: &[detect::VersionInfo], target_ids: &[String], nam
     let content = format!(
         "---\nname: {}\ndescription: {}\n---\n\n# {}\n\n{}\n",
         slug,
-        if one_line.is_empty() { format!("Custom skill '{}'", slug) } else { one_line },
+        if one_line.is_empty() {
+            format!("Custom skill '{}'", slug)
+        } else {
+            one_line
+        },
         if title.is_empty() { slug.as_str() } else { title },
         body
     );
@@ -579,7 +670,11 @@ pub fn unlink_shared_path(version: &detect::VersionInfo, link_path: &str) -> Res
 
 pub fn preview_skill(path: &str) -> Result<String, String> {
     let p = PathBuf::from(path);
-    let md = if p.extension().map(|e| e == "md").unwrap_or(false) { p } else { p.join("SKILL.md") };
+    let md = if p.extension().map(|e| e == "md").unwrap_or(false) {
+        p
+    } else {
+        p.join("SKILL.md")
+    };
     if !md.exists() {
         return Err(format!("Not found: {}", md.display()));
     }
@@ -654,7 +749,7 @@ pub fn list_backups() -> Vec<BackupInfo> {
             }
         }
     }
-    out.sort_by(|a, b| b.created.cmp(&a.created));
+    out.sort_by_key(|b| std::cmp::Reverse(b.created));
     out
 }
 
@@ -678,4 +773,86 @@ pub fn restore_backup(versions: &[detect::VersionInfo], id: &str) -> Result<(), 
     }
     fs::copy(&src, &dst).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Read one backup file so the UI can preview/diff it before restoring.
+pub fn read_backup(id: &str) -> Result<String, String> {
+    let (version_id, file) = id.split_once('/').ok_or_else(|| "Invalid backup id".to_string())?;
+    if file.contains("..") || version_id.contains("..") || file.contains('/') || file.contains('\\') {
+        return Err("Invalid backup id".into());
+    }
+    let path = backups_dir().join(version_id).join(file);
+    let meta = fs::metadata(&path).map_err(|_| "Backup file not found".to_string())?;
+    if meta.len() > 4 * 1024 * 1024 {
+        return Err("Backup is too large to preview (> 4 MB)".into());
+    }
+    fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mcp_container_handles_v1_layout() {
+        let mut doc = json!({ "mcp": { "alpha": { "enabled": true } } });
+        let (container, layout) = mcp_container_mut(&mut doc);
+        assert_eq!(layout, "v1");
+        container.insert("beta".to_string(), json!({ "enabled": false }));
+        assert!(doc.pointer("/mcp/beta").is_some());
+        assert!(doc.pointer("/mcp/servers").is_none());
+    }
+
+    #[test]
+    fn mcp_container_handles_v2_layout() {
+        let mut doc = json!({ "mcp": { "servers": { "alpha": {} } } });
+        let (container, layout) = mcp_container_mut(&mut doc);
+        assert_eq!(layout, "v2");
+        container.insert("beta".to_string(), json!({}));
+        assert!(doc.pointer("/mcp/servers/beta").is_some());
+        assert!(doc.pointer("/mcp/beta").is_none());
+    }
+
+    #[test]
+    fn mcp_container_creates_v1_when_missing() {
+        let mut doc = json!({});
+        let (container, layout) = mcp_container_mut(&mut doc);
+        assert_eq!(layout, "v1");
+        container.insert("alpha".to_string(), json!({}));
+        assert!(doc.pointer("/mcp/alpha").is_some());
+    }
+
+    #[test]
+    fn enabled_defaults_to_true() {
+        assert!(entry_enabled(&json!({})));
+        assert!(entry_enabled(&json!({ "enabled": true })));
+        assert!(!entry_enabled(&json!({ "enabled": false })));
+    }
+
+    #[test]
+    fn mcp_names_are_validated() {
+        assert!(validate_mcp_name("playwright").is_ok());
+        assert!(validate_mcp_name("my.server_2").is_ok());
+        assert!(validate_mcp_name("").is_err());
+        assert!(validate_mcp_name("-leading").is_err());
+        assert!(validate_mcp_name("has space").is_err());
+        assert!(validate_mcp_name(&"x".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn backup_timestamp_has_expected_shape() {
+        let stamp = chrono_stamp();
+        assert_eq!(stamp.len(), 15);
+        assert_eq!(&stamp[8..9], "-");
+        assert!(stamp.chars().all(|c| c.is_ascii_digit() || c == '-'));
+    }
+
+    #[test]
+    fn backup_ids_reject_path_traversal() {
+        assert!(read_backup("no-slash").is_err());
+        assert!(read_backup("../evil").is_err());
+        assert!(read_backup("v1/../../evil.json").is_err());
+        assert!(read_backup("v1/sub/evil.json").is_err());
+    }
 }

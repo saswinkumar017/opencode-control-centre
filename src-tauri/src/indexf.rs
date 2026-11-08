@@ -8,17 +8,63 @@ const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 60_000;
 
 const SKIP_DIRS: &[&str] = &[
-    "node_modules", ".git", ".cache", "cache", "target", "dist", "build", "out", ".venv", "venv",
-    "__pycache__", ".idea", ".idea", "bin", "obj", ".vs", "DerivedData", "Pods", ".terraform",
-    "bower_components", "coverage", ".next", ".nuxt", ".svelte-kit", "vendor", ".gradle",
-    "Windows", "Program Files", "Program Files (x86)", "$Recycle.Bin", "AppData", "OneDriveTemp",
-    ".docker", ".cargo", ".rustup",
+    "node_modules",
+    ".git",
+    ".cache",
+    "cache",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".idea",
+    ".idea",
+    "bin",
+    "obj",
+    ".vs",
+    "DerivedData",
+    "Pods",
+    ".terraform",
+    "bower_components",
+    "coverage",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    "vendor",
+    ".gradle",
+    "Windows",
+    "Program Files",
+    "Program Files (x86)",
+    "$Recycle.Bin",
+    "AppData",
+    "OneDriveTemp",
+    ".docker",
+    ".cargo",
+    ".rustup",
 ];
 
 const PROJECT_MARKERS: &[&str] = &[
-    ".git", "package.json", "Cargo.toml", "go.mod", "pyproject.toml", "pom.xml", "composer.json",
-    "pubspec.yaml", "mix.exs", "Gemfile", "SConstruct", "build.gradle", "settings.gradle",
-    "deno.json", "bun.lockb", "CMakeLists.txt", ".project", "app.csproj", "Podfile",
+    ".git",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "pyproject.toml",
+    "pom.xml",
+    "composer.json",
+    "pubspec.yaml",
+    "mix.exs",
+    "Gemfile",
+    "SConstruct",
+    "build.gradle",
+    "settings.gradle",
+    "deno.json",
+    "bun.lockb",
+    "CMakeLists.txt",
+    ".project",
+    "app.csproj",
+    "Podfile",
 ];
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -28,7 +74,7 @@ pub struct IndexEntry {
     pub kind: String, // project | folder
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct IndexStore {
     #[serde(default)]
     pub built_at: u64,
@@ -61,12 +107,6 @@ pub struct FolderHit {
     pub pinned: bool,
 }
 
-impl Default for IndexStore {
-    fn default() -> Self {
-        Self { built_at: 0, roots: Vec::new(), entries: Vec::new() }
-    }
-}
-
 impl IndexStore {
     pub fn load(path: &Path) -> Self {
         match fs::read_to_string(path) {
@@ -95,7 +135,19 @@ pub fn default_scan_roots() -> Vec<String> {
         }
     };
     if let Some(home) = dirs::home_dir() {
-        for name in ["Projects", "projects", "Code", "code", "dev", "Dev", "workspace", "Work", "src", "Documents", "Desktop"] {
+        for name in [
+            "Projects",
+            "projects",
+            "Code",
+            "code",
+            "dev",
+            "Dev",
+            "workspace",
+            "Work",
+            "src",
+            "Documents",
+            "Desktop",
+        ] {
             push(home.join(name));
         }
     }
@@ -204,7 +256,10 @@ pub fn stats(store: &IndexStore, effective_roots: &[String]) -> IndexStats {
         built_at: store.built_at,
         roots: effective_roots
             .iter()
-            .map(|r| RootInfo { path: r.clone(), exists: Path::new(r).is_dir() })
+            .map(|r| RootInfo {
+                path: r.clone(),
+                exists: Path::new(r).is_dir(),
+            })
             .collect(),
     }
 }
@@ -244,8 +299,7 @@ fn subseq_score(haystack: &str, needle: &str) -> Option<i64> {
 /// Fuzzy search over the index. Pinned folders always float to the top.
 pub fn search(store: &IndexStore, query: &str, pinned: &[String], limit: usize) -> Vec<FolderHit> {
     let q = query.trim().to_ascii_lowercase();
-    let pin_set: std::collections::HashSet<String> =
-        pinned.iter().map(|p| p.to_ascii_lowercase()).collect();
+    let pin_set: std::collections::HashSet<String> = pinned.iter().map(|p| p.to_ascii_lowercase()).collect();
     let limit = limit.clamp(1, 80);
 
     if q.is_empty() {
@@ -257,11 +311,19 @@ pub fn search(store: &IndexStore, query: &str, pinned: &[String], limit: usize) 
                 path: e.path.clone(),
                 name: e.name.clone(),
                 kind: e.kind.clone(),
-                score: if pin_set.contains(&e.path.to_ascii_lowercase()) { 1000 } else { 0 },
+                score: if pin_set.contains(&e.path.to_ascii_lowercase()) {
+                    1000
+                } else {
+                    0
+                },
                 pinned: pin_set.contains(&e.path.to_ascii_lowercase()),
             })
             .collect();
-        rows.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
+        rows.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
         rows.truncate(limit);
         return rows;
     }
@@ -302,7 +364,93 @@ pub fn search(store: &IndexStore, query: &str, pinned: &[String], limit: usize) 
             });
         }
     }
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
     hits.truncate(limit);
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, name: &str, kind: &str) -> IndexEntry {
+        IndexEntry {
+            path: path.to_string(),
+            name: name.to_string(),
+            kind: kind.to_string(),
+        }
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "occ-index-test-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn subsequence_matching_is_ordered_and_forgiving() {
+        assert_eq!(subseq_score("abc", ""), Some(0));
+        assert!(subseq_score("opencode control centre", "occ").is_some());
+        assert!(subseq_score("opencode control centre", "xyz").is_none());
+        let compact = subseq_score("abc", "abc").unwrap();
+        let spread = subseq_score("a-b-c", "abc").unwrap();
+        assert!(compact > spread, "compact matches should score higher");
+    }
+
+    #[test]
+    fn pinned_projects_float_to_the_top_of_empty_query() {
+        let store = IndexStore {
+            built_at: 1,
+            roots: vec![],
+            entries: vec![
+                entry(r"C:\Projects\zeta", "zeta", "project"),
+                entry(r"C:\Projects\pinned", "pinned", "project"),
+            ],
+        };
+        let hits = search(&store, "", &[r"C:\projects\PINNED".to_string()], 10);
+        assert_eq!(hits[0].path, r"C:\Projects\pinned");
+        assert!(hits[0].pinned);
+    }
+
+    #[test]
+    fn exact_name_matches_beat_path_only_matches() {
+        let store = IndexStore {
+            built_at: 1,
+            roots: vec![],
+            entries: vec![
+                entry(r"C:\Projects\other", "other", "folder"),
+                entry(r"C:\Projects\alpha", "alpha", "project"),
+            ],
+        };
+        let hits = search(&store, "alpha", &[], 10);
+        assert_eq!(hits[0].name, "alpha");
+    }
+
+    #[test]
+    fn scan_skips_junk_and_depth_limits() {
+        let root = temp_root("scan");
+        fs::create_dir_all(root.join("app")).unwrap();
+        fs::write(root.join("app").join("package.json"), "{}").unwrap();
+        fs::create_dir_all(root.join("node_modules").join("pkg")).unwrap();
+        fs::create_dir_all(root.join("deep").join("one").join("two").join("three").join("four")).unwrap();
+
+        let index = scan_roots(&[root.to_string_lossy().to_string()]);
+        assert!(index.entries.iter().any(|e| e.name == "app" && e.kind == "project"));
+        assert!(index.entries.iter().all(|e| !e.path.contains("node_modules")));
+        assert!(index.entries.iter().any(|e| e.name == "three"));
+        assert!(index.entries.iter().all(|e| e.name != "four"));
+        assert_eq!(index.roots.len(), 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

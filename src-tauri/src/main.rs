@@ -1,14 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agents;
 mod configf;
 mod detect;
+mod health;
 mod indexf;
 mod launch;
 mod store;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use store::{AppState, Pin, Recent, Settings, now_secs};
+use store::{now_secs, AppState, Pin, Recent, Settings};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -125,7 +127,9 @@ fn update_settings(app: tauri::AppHandle, state: State<'_, AppState>, patch: Val
     let mut settings = s.settings.clone();
 
     let str_field = |v: &Value, name: &str| -> Result<String, String> {
-        v.as_str().map(|x| x.trim().to_string()).ok_or_else(|| format!("'{}' must be a string", name))
+        v.as_str()
+            .map(|x| x.trim().to_string())
+            .ok_or_else(|| format!("'{}' must be a string", name))
     };
     let bool_field = |v: &Value, name: &str| -> Result<bool, String> {
         v.as_bool().ok_or_else(|| format!("'{}' must be a boolean", name))
@@ -168,7 +172,9 @@ fn update_settings(app: tauri::AppHandle, state: State<'_, AppState>, patch: Val
         settings.auto_rebuild_index = bool_field(v, "auto_rebuild_index")?;
     }
     if let Some(v) = patch.get("scan_roots") {
-        let arr = v.as_array().ok_or_else(|| "scan_roots must be an array of strings".to_string())?;
+        let arr = v
+            .as_array()
+            .ok_or_else(|| "scan_roots must be an array of strings".to_string())?;
         let mut roots = Vec::new();
         for item in arr {
             let p = str_field(item, "scan_roots[]")?;
@@ -225,6 +231,42 @@ fn set_alias(state: State<'_, AppState>, version_id: String, alias: String) -> R
     state.save_store()
 }
 
+// ---------- launch arguments & health ----------
+
+#[tauri::command]
+fn list_launch_args(state: State<'_, AppState>) -> std::collections::HashMap<String, String> {
+    state.store.lock().unwrap().launch_args.clone()
+}
+
+#[tauri::command]
+fn set_launch_args(state: State<'_, AppState>, version_id: String, args: String) -> Result<(), String> {
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    let args = args.trim().to_string();
+    if args.chars().count() > 2000 {
+        return Err("Launch arguments are limited to 2000 characters".into());
+    }
+    if args.is_empty() {
+        s.launch_args.remove(&version_id.to_ascii_lowercase());
+    } else {
+        s.launch_args.insert(version_id.to_ascii_lowercase(), args);
+    }
+    drop(s);
+    state.save_store()
+}
+
+#[tauri::command]
+fn get_diagnostics(state: State<'_, AppState>) -> Vec<health::Diagnostic> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let (roots, built_at) = {
+        let s = state.store.lock().unwrap();
+        let roots = effective_roots(&s.settings);
+        let built_at = state.index.lock().map(|i| i.built_at).unwrap_or(0);
+        (roots, built_at)
+    };
+    health::analyze(&versions, &roots, built_at)
+}
+
 // ---------- pins & recents ----------
 
 #[tauri::command]
@@ -239,7 +281,11 @@ fn add_pin(state: State<'_, AppState>, path: String, label: Option<String>) -> R
     }
     let mut s = state.store.lock().map_err(|e| e.to_string())?;
     if !s.pins.iter().any(|p| p.path.eq_ignore_ascii_case(&path)) {
-        s.pins.push(Pin { path, label, added: now_secs() });
+        s.pins.push(Pin {
+            path,
+            label,
+            added: now_secs(),
+        });
     }
     let pins = s.pins.clone();
     drop(s);
@@ -260,7 +306,7 @@ fn remove_pin(state: State<'_, AppState>, path: String) -> Result<Vec<Pin>, Stri
 #[tauri::command]
 fn list_recents(state: State<'_, AppState>) -> Vec<Recent> {
     let mut r = state.store.lock().unwrap().recents.clone();
-    r.sort_by(|a, b| b.at.cmp(&a.at));
+    r.sort_by_key(|r| std::cmp::Reverse(r.at));
     r
 }
 
@@ -361,7 +407,12 @@ fn get_mcp_entry(state: State<'_, AppState>, version_id: String, name: String) -
 }
 
 #[tauri::command]
-fn save_mcp_entry(state: State<'_, AppState>, version_id: String, name: String, json_text: String) -> Result<(), String> {
+fn save_mcp_entry(
+    state: State<'_, AppState>,
+    version_id: String,
+    name: String,
+    json_text: String,
+) -> Result<(), String> {
     let v = find_version(&state, &version_id)?;
     configf::save_mcp_entry(&v, &name, &json_text)
 }
@@ -375,7 +426,11 @@ fn list_skills(state: State<'_, AppState>) -> Vec<configf::SkillRow> {
 }
 
 #[tauri::command]
-fn install_skill_path(state: State<'_, AppState>, source_path: String, target_ids: Vec<String>) -> Result<usize, String> {
+fn install_skill_path(
+    state: State<'_, AppState>,
+    source_path: String,
+    target_ids: Vec<String>,
+) -> Result<usize, String> {
     if target_ids.is_empty() {
         return Err("Pick at least one target version".into());
     }
@@ -385,7 +440,13 @@ fn install_skill_path(state: State<'_, AppState>, source_path: String, target_id
 }
 
 #[tauri::command]
-fn create_skill(state: State<'_, AppState>, name: String, description: String, body: String, target_ids: Vec<String>) -> Result<usize, String> {
+fn create_skill(
+    state: State<'_, AppState>,
+    name: String,
+    description: String,
+    body: String,
+    target_ids: Vec<String>,
+) -> Result<usize, String> {
     if target_ids.is_empty() {
         return Err("Pick at least one target version".into());
     }
@@ -422,8 +483,8 @@ fn get_config_raw(state: State<'_, AppState>, version_id: String) -> Result<Stri
 #[tauri::command]
 fn save_config_raw(state: State<'_, AppState>, version_id: String, text: String) -> Result<(), String> {
     let v = find_version(&state, &version_id)?;
-    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-        .map_err(|e| format!("Invalid JSON: {}", e))?;
+    let doc: Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("Invalid JSON: {}", e))?;
     if !doc.is_object() {
         return Err("Config must be a JSON object".into());
     }
@@ -450,6 +511,81 @@ fn restore_backup(state: State<'_, AppState>, id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+fn read_backup(id: String) -> Result<String, String> {
+    configf::read_backup(&id)
+}
+
+// ---------- AGENTS.md ----------
+
+#[tauri::command]
+fn list_agents(state: State<'_, AppState>) -> Vec<agents::AgentsFile> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let (managed, pins, recents) = {
+        let s = state.store.lock().unwrap();
+        (
+            s.agents_projects.clone(),
+            s.pins.iter().map(|p| p.path.clone()).collect::<Vec<_>>(),
+            s.recents.iter().map(|r| r.path.clone()).collect::<Vec<_>>(),
+        )
+    };
+    let mut projects: Vec<String> = Vec::new();
+    for p in managed.iter().chain(pins.iter()).chain(recents.iter()) {
+        if !projects.iter().any(|e| e.eq_ignore_ascii_case(p)) {
+            projects.push(p.clone());
+        }
+    }
+    agents::collect(&versions, &projects, &managed)
+}
+
+#[tauri::command]
+fn read_agents(path: String) -> Result<String, String> {
+    agents::read(&path)
+}
+
+#[tauri::command]
+fn save_agents(path: String, text: String) -> Result<Option<String>, String> {
+    agents::save(&path, &text)
+}
+
+#[tauri::command]
+fn delete_agents(path: String) -> Result<(), String> {
+    agents::delete(&path)
+}
+
+#[tauri::command]
+fn add_agents_project(state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
+    if !std::path::Path::new(&path).is_dir() {
+        return Err("Folder does not exist".into());
+    }
+    let projects = {
+        let mut s = state.store.lock().map_err(|e| e.to_string())?;
+        if !s.agents_projects.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
+            s.agents_projects.push(path);
+        }
+        s.agents_projects.clone()
+    };
+    state.save_store()?;
+    Ok(projects)
+}
+
+#[tauri::command]
+fn remove_agents_project(state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
+    let projects = {
+        let mut s = state.store.lock().map_err(|e| e.to_string())?;
+        s.agents_projects.retain(|p| !p.eq_ignore_ascii_case(&path));
+        s.agents_projects.clone()
+    };
+    state.save_store()?;
+    Ok(projects)
+}
+
+#[tauri::command]
+fn open_agents_backups_dir() -> Result<(), String> {
+    agents::open_backups_dir()
+}
+
+#[tauri::command]
 fn open_backups_dir() -> Result<(), String> {
     launch::open_with_os(&store::app_data_dir().join("backups").to_string_lossy())
 }
@@ -457,7 +593,12 @@ fn open_backups_dir() -> Result<(), String> {
 // ---------- launch & shell ----------
 
 #[tauri::command]
-fn launch_opencode(state: State<'_, AppState>, version_id: String, folder: String, args: Option<String>) -> Result<(), String> {
+fn launch_opencode(
+    state: State<'_, AppState>,
+    version_id: String,
+    folder: String,
+    args: Option<String>,
+) -> Result<(), String> {
     let (aliases, default) = aliases_and_default(&state);
     let versions = detect::light_versions(&aliases, &default);
     let v = versions
@@ -465,13 +606,30 @@ fn launch_opencode(state: State<'_, AppState>, version_id: String, folder: Strin
         .find(|v| v.id.eq_ignore_ascii_case(&version_id))
         .ok_or_else(|| format!("OpenCode installation '{}' was not found on PATH", version_id))?;
     let terminal = state.store.lock().map_err(|e| e.to_string())?.settings.terminal.clone();
-    launch::launch_opencode(&v.binary, &v.kind, &folder, args.as_deref().unwrap_or(""), &terminal)?;
+    let preset_args = state
+        .store
+        .lock()
+        .map_err(|e| e.to_string())?
+        .launch_args
+        .get(&v.id.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_default();
+    let effective_args = match args {
+        Some(explicit) if !explicit.trim().is_empty() => explicit,
+        _ => preset_args,
+    };
+    launch::launch_opencode(&v.binary, &v.kind, &folder, &effective_args, &terminal)?;
 
     let mut s = state.store.lock().map_err(|e| e.to_string())?;
     if s.settings.record_recents {
-        s.recents.retain(|r| !(r.path.eq_ignore_ascii_case(&folder) && r.version == v.id));
-        s.recents.push(Recent { path: folder, version: v.id.clone(), at: now_secs() });
-        s.recents.sort_by(|a, b| b.at.cmp(&a.at));
+        s.recents
+            .retain(|r| !(r.path.eq_ignore_ascii_case(&folder) && r.version == v.id));
+        s.recents.push(Recent {
+            path: folder,
+            version: v.id.clone(),
+            at: now_secs(),
+        });
+        s.recents.sort_by_key(|r| std::cmp::Reverse(r.at));
         s.recents.truncate(40);
     }
     drop(s);
@@ -633,7 +791,10 @@ fn main() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button, button_state, .. } = event {
+                    if let TrayIconEvent::Click {
+                        button, button_state, ..
+                    } = event
+                    {
                         if button == MouseButton::Left && button_state == MouseButtonState::Up {
                             toggle_window(tray.app_handle());
                         }
@@ -659,6 +820,9 @@ fn main() {
             update_settings,
             reset_settings,
             set_alias,
+            list_launch_args,
+            set_launch_args,
+            get_diagnostics,
             list_pins,
             add_pin,
             remove_pin,
@@ -685,7 +849,15 @@ fn main() {
             backup_all,
             list_backups,
             restore_backup,
+            read_backup,
             open_backups_dir,
+            list_agents,
+            read_agents,
+            save_agents,
+            delete_agents,
+            add_agents_project,
+            remove_agents_project,
+            open_agents_backups_dir,
             launch_opencode,
             launch_terminal,
             open_path,

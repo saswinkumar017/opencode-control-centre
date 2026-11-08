@@ -56,7 +56,9 @@ pub fn scan_candidates() -> Vec<Candidate> {
         Err(_) => return Vec::new(),
     };
     let mut best: HashMap<String, Candidate> = HashMap::new();
-    let Some(paths) = env::var_os("PATH") else { return Vec::new() };
+    let Some(paths) = env::var_os("PATH") else {
+        return Vec::new();
+    };
     for dir in env::split_paths(&paths) {
         let entries = match fs::read_dir(&dir) {
             Ok(e) => e,
@@ -71,7 +73,12 @@ pub fn scan_candidates() -> Vec<Candidate> {
             if base.contains("control-centre") || base.contains("installer") {
                 continue;
             }
-            let cand = Candidate { rank: ext_rank(&ext), base: base.clone(), path: entry.path(), ext };
+            let cand = Candidate {
+                rank: ext_rank(&ext),
+                base: base.clone(),
+                path: entry.path(),
+                ext,
+            };
             match best.get(&base) {
                 Some(existing) => {
                     if cand.rank < existing.rank {
@@ -120,7 +127,8 @@ fn parse_and_expand_vars(text: &str) -> HashMap<String, String> {
         vars.insert(caps[1].to_ascii_lowercase(), caps[2].to_string());
     }
 
-    let expand_re = Regex::new(r#"%([A-Za-z_][A-Za-z0-9_]*)%|\$env:([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)"#).unwrap();
+    let expand_re =
+        Regex::new(r#"%([A-Za-z_][A-Za-z0-9_]*)%|\$env:([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)"#).unwrap();
 
     // Expand every value, iterating so nested references (e.g. "$root\config") resolve.
     let keys: Vec<String> = vars.keys().cloned().collect();
@@ -230,7 +238,16 @@ fn analyze_config(config_dir: &Path) -> (String, bool, Option<String>, usize, us
     }
 
     let skills_local = count_skill_dirs(&config_dir.join("skills"));
-    (layout, has_config, config_error, mcp_total, mcp_enabled, skills_local, skills_shared, config_file)
+    (
+        layout,
+        has_config,
+        config_error,
+        mcp_total,
+        mcp_enabled,
+        skills_local,
+        skills_shared,
+        config_file,
+    )
 }
 
 pub fn mcp_container_ref(doc: &serde_json::Value) -> Option<&serde_json::Map<String, serde_json::Value>> {
@@ -259,7 +276,13 @@ fn run_version_string(cand: &Candidate) -> String {
         }
         "ps1" => {
             let mut c = Command::new("powershell");
-            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &format!("& '{}' --version", path)]);
+            c.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &format!("& '{}' --version", path),
+            ]);
             c
         }
         _ => Command::new(&cand.path),
@@ -286,7 +309,12 @@ fn run_version_string(cand: &Candidate) -> String {
                     s
                 });
                 if let Ok(s) = out {
-                    let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+                    let line = s
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
                     let line = line.strip_prefix("opencode ").unwrap_or(&line).trim().to_string();
                     return if line.is_empty() { "unknown".into() } else { line };
                 }
@@ -340,11 +368,12 @@ fn build_versions(aliases: &HashMap<String, String>, default_version: &str, with
         let config_dir = resolve_config_dir(vars.as_ref());
         let (layout, has_config, config_error, mcp_total, mcp_enabled, skills_local, skills_shared, config_file) =
             analyze_config(&config_dir);
-        let version = if with_version { run_version_string(cand) } else { "unknown".to_string() };
-        let name = aliases
-            .get(&cand.base)
-            .cloned()
-            .unwrap_or_else(|| cand.base.clone());
+        let version = if with_version {
+            run_version_string(cand)
+        } else {
+            "unknown".to_string()
+        };
+        let name = aliases.get(&cand.base).cloned().unwrap_or_else(|| cand.base.clone());
         out.push(VersionInfo {
             id: cand.base.clone(),
             name,
@@ -365,4 +394,70 @@ fn build_versions(aliases: &HashMap<String, String>, default_version: &str, with
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn expands_powershell_style_shim_variables() {
+        let script = r#"
+$root = "C:\Tools\opencode"
+$env:XDG_CONFIG_HOME = "$root\config"
+"#;
+        let vars = parse_and_expand_vars(script);
+        assert_eq!(vars.get("root").unwrap(), r"C:\Tools\opencode");
+        assert_eq!(vars.get("xdg_config_home").unwrap(), r"C:\Tools\opencode\config");
+    }
+
+    #[test]
+    fn expands_cmd_style_shim_variables() {
+        let script = "set \"ROOT=C:\\Tools\\opencode\"\r\nset \"XDG_CONFIG_HOME=%ROOT%\\config\"\r\n";
+        let vars = parse_and_expand_vars(script);
+        assert_eq!(vars.get("xdg_config_home").unwrap(), r"C:\Tools\opencode\config");
+    }
+
+    #[test]
+    fn config_dir_prefers_opencode_specific_variables() {
+        let mut vars = HashMap::new();
+        vars.insert("xdg_config_home".to_string(), r"C:\xdg".to_string());
+        vars.insert("opencode_config_dir".to_string(), r"C:\explicit".to_string());
+        assert_eq!(resolve_config_dir(Some(&vars)), PathBuf::from(r"C:\explicit"));
+    }
+
+    #[test]
+    fn config_dir_joins_xdg_with_opencode() {
+        let mut vars = HashMap::new();
+        vars.insert("xdg_config_home".to_string(), r"C:\xdg".to_string());
+        assert_eq!(resolve_config_dir(Some(&vars)), PathBuf::from(r"C:\xdg\opencode"));
+    }
+
+    #[test]
+    fn understands_both_mcp_layouts() {
+        let v1 = json!({ "mcp": { "alpha": { "enabled": false } } });
+        let v2 = json!({ "mcp": { "servers": { "beta": {} } } });
+        assert_eq!(mcp_container_ref(&v1).unwrap().len(), 1);
+        assert_eq!(mcp_container_ref(&v2).unwrap().len(), 1);
+        assert!(mcp_container_ref(&v2).unwrap().contains_key("beta"));
+        assert!(mcp_container_ref(&json!({})).is_none());
+    }
+
+    #[test]
+    fn counts_skill_directories_only() {
+        let base = std::env::temp_dir().join(format!(
+            "occ-detect-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(base.join("skill-a")).unwrap();
+        fs::create_dir_all(base.join("skill-b")).unwrap();
+        fs::write(base.join("loose-file.md"), "not a skill").unwrap();
+        assert_eq!(count_skill_dirs(&base), 2);
+        let _ = fs::remove_dir_all(&base);
+    }
 }

@@ -21,7 +21,9 @@ pub fn app_data_dir() -> PathBuf {
 pub fn ensure_app_dirs() -> std::io::Result<PathBuf> {
     let dir = app_data_dir();
     fs::create_dir_all(dir.join("backups"))?;
+    fs::create_dir_all(dir.join("agents-backups"))?;
     fs::create_dir_all(dir.join("recycle"))?;
+    fs::create_dir_all(dir.join("recycle").join("agents"))?;
     fs::create_dir_all(dir.join("launchers"))?;
     Ok(dir)
 }
@@ -42,7 +44,7 @@ pub struct Recent {
     pub at: u64,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Settings {
     #[serde(default = "d_theme")]
     pub theme: String,
@@ -64,11 +66,21 @@ pub struct Settings {
     pub scan_roots: Vec<String>,
 }
 
-fn d_theme() -> String { "dark".into() }
-fn d_accent() -> String { "amber".into() }
-fn d_terminal() -> String { "auto".into() }
-fn d_auto() -> String { "auto".into() }
-fn d_true() -> bool { true }
+fn d_theme() -> String {
+    "dark".into()
+}
+fn d_accent() -> String {
+    "amber".into()
+}
+fn d_terminal() -> String {
+    "auto".into()
+}
+fn d_auto() -> String {
+    "auto".into()
+}
+fn d_true() -> bool {
+    true
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -96,15 +108,20 @@ pub struct StoreData {
     pub settings: Settings,
     #[serde(default)]
     pub aliases: HashMap<String, String>,
+    /// Extra CLI arguments applied whenever an installation is launched from
+    /// the app. Keyed by lowercase installation id; an empty value means none.
+    #[serde(default)]
+    pub launch_args: HashMap<String, String>,
+    /// Extra project folders whose AGENTS.md should be managed even when they
+    /// are not pinned or recent.
+    #[serde(default)]
+    pub agents_projects: Vec<String>,
 }
 
 impl StoreData {
     pub fn load(path: &PathBuf) -> Self {
         match fs::read_to_string(path) {
-            Ok(raw) => match serde_json::from_str::<StoreData>(&raw) {
-                Ok(data) => data,
-                Err(_) => Self::default(),
-            },
+            Ok(raw) => serde_json::from_str::<StoreData>(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
         }
     }
@@ -150,10 +167,58 @@ pub fn sanitize_token(name: &str) -> String {
     for c in name.trim().chars() {
         if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
             out.push(c.to_ascii_lowercase());
-        } else if c == ' ' || c == '.' {
+        } else {
+            // Keep word boundaries for spaces, dots, slashes and the like.
             out.push('-');
         }
     }
     let collapsed = out.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-    if collapsed.is_empty() { "item".into() } else { collapsed }
+    if collapsed.is_empty() {
+        "item".into()
+    } else {
+        collapsed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_removes_unsafe_characters() {
+        assert_eq!(sanitize_token("My Skill!"), "my-skill");
+        assert_eq!(sanitize_token("  OpenCode v2  "), "opencode-v2");
+        assert_eq!(sanitize_token("../../etc/passwd"), "etc-passwd");
+    }
+
+    #[test]
+    fn sanitize_never_returns_empty() {
+        assert_eq!(sanitize_token(""), "item");
+        assert_eq!(sanitize_token("///"), "item");
+    }
+
+    #[test]
+    fn settings_round_trip_preserves_defaults() {
+        let settings = Settings::default();
+        let raw = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&raw).unwrap();
+        assert_eq!(settings, back);
+    }
+
+    #[test]
+    fn store_defaults_have_no_launch_args() {
+        let store = StoreData::default();
+        assert!(store.launch_args.is_empty());
+        assert!(store.agents_projects.is_empty());
+        assert!(store.pins.is_empty());
+        assert!(store.aliases.is_empty());
+    }
+
+    #[test]
+    fn partial_store_json_fills_defaults() {
+        let store: StoreData = serde_json::from_str(r#"{"pins":[]}"#).unwrap();
+        assert_eq!(store.settings.theme, "dark");
+        assert!(store.launch_args.is_empty());
+        assert!(store.agents_projects.is_empty());
+    }
 }

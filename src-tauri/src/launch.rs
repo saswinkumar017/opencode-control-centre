@@ -54,12 +54,18 @@ fn write_launcher(tag: &str, folder: &str, binary: &str, kind: &str, args: &str)
     let path = dir.join(&name);
 
     let invoke = match kind {
-        "ps1" => format!("powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '{}' {}\"", binary, args),
+        "ps1" => format!(
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '{}' {}\"",
+            binary, args
+        ),
         _ => format!("call \"{}\" {}", binary, args),
     };
     let content = format!(
         "@echo off\r\ntitle OpenCode — {}\r\ncd /d \"{}\"\r\n{}\r\n",
-        PathBuf::from(folder).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.to_string()),
+        PathBuf::from(folder)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| folder.to_string()),
         folder,
         invoke.trim_end()
     );
@@ -160,7 +166,8 @@ pub fn launch_opencode(binary: &str, kind: &str, folder: &str, args: &str, termi
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
-            cmd.spawn().map_err(|e| format!("Failed to launch Windows Terminal: {}", e))?;
+            cmd.spawn()
+                .map_err(|e| format!("Failed to launch Windows Terminal: {}", e))?;
             return Ok(());
         }
         // wt chosen but missing: fall through to console host
@@ -172,11 +179,7 @@ pub fn launch_opencode(binary: &str, kind: &str, folder: &str, args: &str, termi
             "ps1" => format!("& '{}' {}", binary, args),
             _ => format!("& '{}' {}", binary, args),
         };
-        let content = format!(
-            "Set-Location -LiteralPath '{}'\r\n{}\r\n",
-            folder,
-            invoke.trim_end()
-        );
+        let content = format!("Set-Location -LiteralPath '{}'\r\n{}\r\n", folder, invoke.trim_end());
         fs::write(&ps, content).map_err(|e| e.to_string())?;
         #[cfg(windows)]
         {
@@ -219,7 +222,12 @@ pub fn launch_terminal(folder: &str, terminal: &str) -> Result<(), String> {
         }
         if choice == "powershell" {
             let mut c = Command::new("powershell.exe");
-            c.args(["-NoLogo", "-NoExit", "-Command", &format!("Set-Location -LiteralPath '{}'", folder)]);
+            c.args([
+                "-NoLogo",
+                "-NoExit",
+                "-Command",
+                &format!("Set-Location -LiteralPath '{}'", folder),
+            ]);
             c.creation_flags(CREATE_NEW_CONSOLE);
             c.spawn().map_err(|e| e.to_string())?;
             return Ok(());
@@ -228,13 +236,19 @@ pub fn launch_terminal(folder: &str, terminal: &str) -> Result<(), String> {
         c.args(["/k", &format!("cd /d \"{}\"", folder)]);
         c.creation_flags(CREATE_NEW_CONSOLE);
         c.spawn().map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
     {
-        let script = format!("tell application \"Terminal\" to do script \"cd {}\"", shell_escape(&folder));
-        Command::new("osascript").args(["-e", &script]).spawn().map_err(|e| e.to_string())?;
+        let script = format!(
+            "tell application \"Terminal\" to do script \"cd {}\"",
+            shell_escape(&folder)
+        );
+        Command::new("osascript")
+            .args(["-e", &script])
+            .spawn()
+            .map_err(|e| e.to_string())?;
         return Ok(());
     }
 
@@ -266,8 +280,11 @@ pub fn launch_terminal(folder: &str, terminal: &str) -> Result<(), String> {
 pub fn open_with_os(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
-        Command::new("explorer.exe").arg(path).spawn().map_err(|e| e.to_string())?;
-        return Ok(());
+        Command::new("explorer.exe")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -307,7 +324,10 @@ pub fn create_desktop_shortcut(binary: &str, kind: &str, folder: &str, version_i
             n += 1;
         }
         let invoke = match kind {
-            "ps1" => format!("powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '{}'\"", binary),
+            "ps1" => format!(
+                "powershell -NoProfile -ExecutionPolicy Bypass -Command \"& '{}'\"",
+                binary
+            ),
             _ => format!("call \"{}\"", binary),
         };
         let content = format!(
