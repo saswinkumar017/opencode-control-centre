@@ -26,6 +26,10 @@ const state = {
   indexStats: null,
   mcps: [],
   skills: [],
+  launchArgs: {},
+  diagnostics: [],
+  healthCheckedAt: 0,
+  agents: [],
   appInfo: null,
   results: [],
   searchSel: -1,
@@ -44,11 +48,14 @@ async function init() {
   wireMcpsPage();
   wireSkillsPage();
   wireSettingsPage();
+  wireHealthPage();
+  wireAgentsPage();
   wireGlobalKeys();
 
   await refreshAll();
   onAppEvent("index-rebuilt", async () => {
     await refreshIndexOnly();
+    await refreshHealth();
     toast("Folder index rebuilt", "ok");
   });
 }
@@ -56,9 +63,10 @@ async function init() {
 async function refreshAll() {
   state.loading = true;
   try {
-    const [versions, settings, pins, recents, stats, mcps, skills] = await Promise.all([
+    const [versions, settings, pins, recents, stats, mcps, skills, launchArgs, diagnostics, agents] = await Promise.all([
       api.detect(), api.getSettings(), api.listPins(), api.listRecents(),
       api.indexStats(), api.listMcps(), api.listSkills(),
+      api.listLaunchArgs(), api.getDiagnostics(), api.listAgents(),
     ]);
     state.versions = versions;
     state.settings = settings;
@@ -67,6 +75,9 @@ async function refreshAll() {
     state.indexStats = stats;
     state.mcps = mcps;
     state.skills = skills;
+    state.launchArgs = launchArgs;
+    state.diagnostics = diagnostics;
+    state.agents = agents;
 
     applyAppearance(settings.theme, settings.accent);
     renderStatusPill();
@@ -78,6 +89,8 @@ async function refreshAll() {
     renderVersionCards();
     renderMcpMatrix();
     renderSkillsMatrix();
+    renderHealth();
+    renderAgents();
     renderSettings();
     renderProjects();
     if (!state.appInfo) {
@@ -114,6 +127,7 @@ async function refreshMatrixData() {
   renderStats();
   renderMcpMatrix();
   renderSkillsMatrix();
+  await refreshHealth();
 }
 
 const stateToQuery = () => $("#hero-search")?.value ?? "";
@@ -124,6 +138,8 @@ const PAGE_TITLES = {
   dashboard: "Dashboard",
   projects: "Projects",
   versions: "Installations",
+  agents: "AGENTS.md",
+  health: "Health",
   mcps: "MCP Servers",
   skills: "Skills",
   settings: "Settings",
@@ -134,6 +150,7 @@ function goto(page) {
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $("#topbar-title").textContent = PAGE_TITLES[page] ?? page;
+  if (page === "health") refreshHealth();
 }
 
 function wireNav() {
@@ -144,9 +161,20 @@ function wireNav() {
 
 function wireGlobalKeys() {
   document.addEventListener("keydown", (e) => {
+    if ($("#palette-backdrop")) return; // palette owns the keyboard while open
     const tag = (e.target.tagName || "").toLowerCase();
     const inField = tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable;
 
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      openPalette("actions");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      openPalette("folders");
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       goto("dashboard");
@@ -162,6 +190,17 @@ function wireGlobalKeys() {
         e.preventDefault();
         launchFolder(sel.path, v.id);
       }
+      return;
+    }
+    if (e.altKey && /^[1-8]$/.test(e.key)) {
+      e.preventDefault();
+      const pages = ["dashboard", "projects", "versions", "agents", "health", "mcps", "skills", "settings"];
+      goto(pages[Number(e.key) - 1]);
+      return;
+    }
+    if (!inField && e.key === "?") {
+      e.preventDefault();
+      showShortcuts();
       return;
     }
     if (!inField && e.key === "/") {
@@ -180,12 +219,15 @@ function wireTopbar() {
     const resolved = current === "system" ? resolvedSystem() : current;
     updateSetting("theme", resolved === "dark" ? "light" : "dark");
   });
+  $("#btn-palette").addEventListener("click", () => openPalette("actions"));
+  $("#btn-help").addEventListener("click", showShortcuts);
   $("#btn-rescan-top").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.classList.add("spinning");
     try {
       await api.rebuildIndex();
       await refreshVersions();
+      await refreshHealth();
       toast("Installations and folder index rescanned", "ok");
     } catch (err) {
       toast(String(err?.message ?? err), "error");
@@ -201,6 +243,7 @@ async function backupNow() {
     const n = await api.backupAll();
     toast(`Backed up ${n} config file${n === 1 ? "" : "s"} — originals kept in the backups folder`, "ok");
     renderBackups();
+    await refreshHealth();
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
@@ -236,6 +279,22 @@ function renderBadges() {
   $("#badge-versions").textContent = state.versions.length;
   $("#badge-mcps").textContent = state.mcps.length;
   $("#badge-skills").textContent = state.skills.length;
+
+  const agentsBadge = $("#badge-agents");
+  if (agentsBadge) {
+    const existing = (state.agents ?? []).filter((a) => a.exists).length;
+    agentsBadge.textContent = existing > 0 ? String(existing) : "–";
+  }
+
+  const badge = $("#badge-health");
+  if (badge) {
+    const issues = state.diagnostics.filter((d) => d.severity === "error" || d.severity === "warn").length;
+    const hasErrors = state.diagnostics.some((d) => d.severity === "error");
+    badge.textContent = issues > 0 ? String(issues) : state.diagnostics.length ? "✓" : "–";
+    badge.classList.toggle("badge-alert", hasErrors);
+    badge.classList.toggle("badge-warn", !hasErrors && issues > 0);
+    badge.classList.toggle("badge-ok", issues === 0 && state.diagnostics.length > 0);
+  }
 }
 
 /* ═══════════════ overview (dashboard) ═══════════════ */
@@ -378,7 +437,7 @@ function wireDashboard() {
 }
 
 function onDelegatedAction(e) {
-  const t = e.target.closest("[data-launch],[data-unpin],[data-explorer],[data-pin],[data-copy],[data-shortcut],[data-remove-root],[data-restore-backup]");
+  const t = e.target.closest("[data-launch],[data-unpin],[data-explorer],[data-pin],[data-copy],[data-shortcut],[data-remove-root],[data-restore-backup],[data-diff-backup]");
   if (!t) return;
   const path = t.dataset.path;
   if (t.dataset.launch) {
@@ -403,6 +462,8 @@ function onDelegatedAction(e) {
     removeRoot(t.dataset.removeRoot);
   } else if (t.dataset.restoreBackup) {
     restoreBackup(t.dataset.restoreBackup);
+  } else if (t.dataset.diffBackup) {
+    openBackupDiff(t.dataset.diffBackup, t.dataset.backupVersion);
   }
 }
 
@@ -685,6 +746,8 @@ function renderVersionCards() {
         <div class="vc-meta-row"><span class="vc-meta-label">Config</span><span class="vc-meta-value" title="${esc(v.config_file)}">${esc(v.config_file)}</span>
           <button class="mini-link" data-open-config-file="${esc(v.id)}" title="Open config file">open</button></div>
         <div class="vc-meta-row"><span class="vc-meta-label">Shim home</span><span class="vc-meta-value">${v.wrapper ? "isolated (shim sets env)" : "system default"}</span><span></span></div>
+        <div class="vc-meta-row"><span class="vc-meta-label">Launch args</span><span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "— none —"}</span>
+          <button class="mini-link" data-edit-args="${esc(v.id)}" title="Set default CLI arguments for this installation">edit</button></div>
       </div>
 
       <div class="vc-bars">
@@ -715,6 +778,7 @@ function renderVersionCards() {
   $$("[data-open-config-file]", grid).forEach((b) => b.addEventListener("click", () => api.openConfigFile(b.dataset.openConfigFile).catch((e) => toast(String(e), "error"))));
   $$("[data-open-config-folder]", grid).forEach((b) => b.addEventListener("click", () => api.openConfigFolder(b.dataset.openConfigFolder).catch((e) => toast(String(e), "error"))));
   $$("[data-edit-config]", grid).forEach((b) => b.addEventListener("click", () => editConfigRaw(b.dataset.editConfig)));
+  $$("[data-edit-args]", grid).forEach((b) => b.addEventListener("click", () => editLaunchArgs(b.dataset.editArgs)));
 }
 
 async function setDefault(versionId) {
@@ -784,6 +848,405 @@ async function editConfigRaw(versionId) {
       },
     ],
   });
+}
+
+/* ═══════════════ health page ═══════════════ */
+
+function wireHealthPage() {
+  $("#btn-health-copy").addEventListener("click", async () => {
+    const lines = [
+      "OpenCode Control Centre — health report",
+      `Generated: ${new Date().toLocaleString()}`,
+      `Installations: ${state.versions.length}`,
+      "",
+    ];
+    if (!state.diagnostics.length) {
+      lines.push("No findings — everything looks healthy.");
+    } else {
+      for (const d of state.diagnostics) {
+        lines.push(`[${d.severity.toUpperCase()}] ${d.title}${d.version_id ? ` (${d.version_id})` : ""}`);
+        lines.push(`  ${d.detail}`);
+      }
+    }
+    const ok = await copyText(lines.join("\n"));
+    toast(ok ? "Health report copied to clipboard" : "Copy failed", ok ? "ok" : "error");
+  });
+  $("#btn-health-run").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.classList.add("spinning");
+    btn.disabled = true;
+    try {
+      await refreshHealth();
+      state.indexStats = await api.indexStats();
+      renderIndexMeta();
+      toast("Health checks complete", "ok");
+    } catch (err) {
+      toast(String(err?.message ?? err), "error");
+    } finally {
+      btn.classList.remove("spinning");
+      btn.disabled = false;
+    }
+  });
+}
+
+async function refreshHealth() {
+  try {
+    state.diagnostics = await api.getDiagnostics();
+    state.healthCheckedAt = Math.floor(Date.now() / 1000);
+  } catch (err) {
+    state.diagnostics = [];
+    toast(String(err?.message ?? err), "error");
+  }
+  renderHealth();
+  renderBadges();
+}
+
+function healthSumCard(severity, value, label, iconName) {
+  return `
+    <div class="health-sum-card ${severity}">
+      <div class="health-sum-icon">${icon(iconName, 18)}</div>
+      <div>
+        <div class="health-sum-value">${value}</div>
+        <div class="health-sum-label">${esc(label)}</div>
+      </div>
+    </div>`;
+}
+
+function renderHealth() {
+  const host = $("#health-list");
+  if (!host) return;
+  const diags = state.diagnostics ?? [];
+  const errors = diags.filter((d) => d.severity === "error").length;
+  const warns = diags.filter((d) => d.severity === "warn").length;
+  const infos = diags.filter((d) => d.severity === "info").length;
+  const score = Math.max(0, Math.min(100, 100 - errors * 20 - warns * 7 - infos));
+  const tone = score >= 85 ? "good" : score >= 60 ? "warn" : "bad";
+
+  const summary = $("#health-summary");
+  if (summary) {
+    summary.innerHTML = `
+      <div class="health-score-card ${tone}">
+        <div class="health-score-ring" style="--score:${score}"><span>${score}</span></div>
+        <div>
+          <div class="health-score-label">Health score</div>
+          <div class="health-score-sub">${diags.length === 0 ? "No findings" : `${diags.length} finding${diags.length === 1 ? "" : "s"}`}</div>
+        </div>
+      </div>
+      ${healthSumCard("error", errors, "Errors", "xCircle")}
+      ${healthSumCard("warn", warns, "Warnings", "alert")}
+      ${healthSumCard("info", infos, "Suggestions", "info")}`;
+  }
+
+  const updated = $("#health-updated");
+  if (updated) {
+    updated.textContent = state.healthCheckedAt ? `checked ${timeAgo(state.healthCheckedAt)}` : "not run yet";
+  }
+
+  if (diags.length === 0) {
+    host.innerHTML = `
+      <div class="health-clear">
+        <div class="health-clear-icon">${icon("checkCircle", 34)}</div>
+        <div>
+          <div class="health-clear-title">Everything looks healthy</div>
+          <div class="health-clear-sub">Installations, config files, skill links and index roots all check out.</div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const iconFor = { error: "xCircle", warn: "alert", info: "info" };
+  host.innerHTML = diags.map((d) => `
+    <div class="health-item ${esc(d.severity)}">
+      <div class="health-item-icon">${icon(iconFor[d.severity] ?? "info", 18)}</div>
+      <div class="health-item-copy">
+        <div class="health-item-title">
+          <span>${esc(d.title)}</span>
+          ${d.version_id ? `<span class="health-version" style="color:${vColor(d.version_id)}">${esc(d.version_id)}</span>` : ""}
+        </div>
+        <div class="health-item-detail">${esc(d.detail)}</div>
+      </div>
+      ${d.action ? `<button class="btn btn-ghost btn-sm" data-health-action="${esc(d.action)}" data-health-version="${esc(d.version_id ?? "")}">${esc(d.action_label ?? "Open")}</button>` : ""}
+    </div>`).join("");
+
+  $$("[data-health-action]", host).forEach((btn) =>
+    btn.addEventListener("click", () => runHealthAction(btn.dataset.healthAction, btn.dataset.healthVersion))
+  );
+}
+
+function runHealthAction(action, versionId) {
+  if (action === "open-config" && versionId) {
+    api.openConfigFile(versionId).catch((err) => toast(String(err?.message ?? err), "error"));
+    return;
+  }
+  if (action === "rescan-index") {
+    $("#btn-rescan-top")?.click();
+    return;
+  }
+  if (PAGE_TITLES[action]) {
+    goto(action);
+    return;
+  }
+  toast(`No handler for health action “${action}”`, "info");
+}
+
+/* ═══════════════ AGENTS.md ═══════════════ */
+
+const AGENTS_GLOBAL_TEMPLATE = `# Global rules
+
+## Communication
+- Be concise and direct.
+- Prefer concrete examples over abstract explanations.
+
+## Engineering
+- Read the relevant files before changing code.
+- Keep changes consistent with the surrounding style.
+- Run the relevant tests before finishing.
+
+## Safety
+- Never run destructive commands without asking.
+- Do not commit secrets or generated output.
+`;
+
+const AGENTS_PROJECT_TEMPLATE = `# Project instructions
+
+## Overview
+Describe what this project does in two or three sentences.
+
+## Commands
+- Install:
+- Dev:
+- Test:
+- Build:
+
+## Conventions
+- ...
+
+## Definition of done
+- Tests pass.
+- Documentation is updated when behaviour changes.
+`;
+
+function wireAgentsPage() {
+  $("#agents-filter").addEventListener("input", renderAgents);
+  $("#btn-agents-backups").addEventListener("click", () =>
+    api.openAgentsBackupsDir().catch((err) => toast(String(err?.message ?? err), "error")));
+  $("#btn-agents-add-project").addEventListener("click", addAgentsProject);
+  $("#btn-agents-new-global").addEventListener("click", newGlobalAgents);
+}
+
+async function addAgentsProject() {
+  const folder = await pickFolder("Choose a project folder for AGENTS.md");
+  if (!folder) return;
+  try {
+    await api.addAgentsProject(folder);
+    await refreshAgents();
+    toast(`Project added: ${basename(folder)}`, "ok");
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+async function refreshAgents() {
+  try {
+    state.agents = await api.listAgents();
+    renderAgents();
+    renderBadges();
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+function newGlobalAgents() {
+  const globals = (state.agents ?? []).filter((a) => a.scope === "global");
+  if (!globals.length) {
+    toast("No OpenCode installation detected on PATH", "error");
+    return;
+  }
+  const target = globals.find((a) => !a.exists) ?? globals[0];
+  openAgentsEditor(target.path, "global", target.exists);
+}
+
+function agentsSizeLabel(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function renderAgents() {
+  const host = $("#agents-list");
+  const summary = $("#agents-summary");
+  if (!host || !summary) return;
+
+  const all = state.agents ?? [];
+  const global = all.filter((a) => a.scope === "global");
+  const projects = all.filter((a) => a.scope === "project");
+  const ready = all.filter((a) => a.exists).length;
+  const missing = all.length - ready;
+
+  summary.innerHTML = `
+    <div class="agents-sum-card">
+      <span class="agents-sum-value">${ready}/${all.length}</span>
+      <span class="agents-sum-label">files ready</span>
+    </div>
+    <div class="agents-sum-card">
+      <span class="agents-sum-value">${global.filter((a) => a.exists).length}/${global.length}</span>
+      <span class="agents-sum-label">global files</span>
+    </div>
+    <div class="agents-sum-card">
+      <span class="agents-sum-value">${projects.filter((a) => a.exists).length}/${projects.length}</span>
+      <span class="agents-sum-label">project files</span>
+    </div>
+    <div class="agents-sum-card ${missing > 0 ? "warn" : ""}">
+      <span class="agents-sum-value">${missing}</span>
+      <span class="agents-sum-label">not created</span>
+    </div>`;
+
+  const filter = ($("#agents-filter")?.value ?? "").trim().toLowerCase();
+  const items = all.filter((a) =>
+    !filter || `${a.label} ${a.owner} ${a.path} ${a.scope}`.toLowerCase().includes(filter));
+
+  if (!items.length) {
+    host.innerHTML = all.length === 0
+      ? `<div class="empty-state"><strong>No AGENTS.md targets yet</strong>Create a global file for an installation, or add a project folder to manage its AGENTS.md.</div>`
+      : `<div class="empty-state"><strong>Nothing matches</strong>Try a different filter.</div>`;
+    return;
+  }
+
+  host.innerHTML = items.map((a) => `
+    <div class="agents-row ${a.exists ? "" : "is-missing"}">
+      <div class="agents-icon">${icon(a.scope === "global" ? "shield" : "folder", 17)}</div>
+      <div class="agents-copy">
+        <div class="agents-title">
+          <span class="agents-name">${esc(a.label)}</span>
+          <span class="agents-scope ${esc(a.scope)}">${a.scope === "global" ? "Global" : "Project"}</span>
+          ${a.managed ? `<span class="agents-scope managed">managed</span>` : ""}
+        </div>
+        <div class="agents-path" title="${esc(a.path)}">${esc(truncateMiddle(a.path, 110))}</div>
+        <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · updated ${timeAgo(a.modified)}` : "not created yet"}</div>
+      </div>
+      <span class="agents-status ${a.exists ? "exists" : "missing"}">${a.exists ? "ready" : "missing"}</span>
+      <div class="agents-actions">
+        <button class="btn btn-ghost btn-sm" data-agents-edit="${esc(a.path)}" data-agents-scope="${esc(a.scope)}" data-agents-exists="${a.exists}">${a.exists ? "Edit" : "Create"}</button>
+        <button class="mini-btn" data-agents-reveal="${esc(a.exists ? a.path : a.owner)}" title="${a.exists ? "Open file" : "Open folder"}">${icon("external", 13)}</button>
+        ${a.exists ? `<button class="mini-btn danger" data-agents-delete="${esc(a.path)}" title="Delete (moved to the recycle folder)">${icon("trash", 13)}</button>` : ""}
+        ${a.scope === "project" && a.managed ? `<button class="mini-btn" data-agents-forget="${esc(a.owner)}" title="Stop managing this project">${icon("x", 13)}</button>` : ""}
+      </div>
+    </div>`).join("");
+
+  $$("[data-agents-edit]", host).forEach((btn) =>
+    btn.addEventListener("click", () =>
+      openAgentsEditor(btn.dataset.agentsEdit, btn.dataset.agentsScope, btn.dataset.agentsExists === "true")));
+  $$("[data-agents-reveal]", host).forEach((btn) =>
+    btn.addEventListener("click", () =>
+      api.openPath(btn.dataset.agentsReveal).catch((err) => toast(String(err?.message ?? err), "error"))));
+  $$("[data-agents-delete]", host).forEach((btn) =>
+    btn.addEventListener("click", () => deleteAgentsFile(btn.dataset.agentsDelete)));
+  $$("[data-agents-forget]", host).forEach((btn) =>
+    btn.addEventListener("click", () => forgetAgentsProject(btn.dataset.agentsForget)));
+}
+
+function openAgentsEditor(path, scope, exists) {
+  const template = scope === "global" ? AGENTS_GLOBAL_TEMPLATE : AGENTS_PROJECT_TEMPLATE;
+  const load = exists ? api.readAgents(path) : Promise.resolve("");
+  load.then((text) => {
+    openModal({
+      title: `${exists ? "Edit" : "Create"} ${scope === "global" ? "global" : "project"} AGENTS.md`,
+      wide: true,
+      bodyHTML: `
+        <div class="agents-editor-path">${esc(path)}</div>
+        <textarea id="agents-editor" class="json-editor agents-editor" spellcheck="false" placeholder="Write instructions for OpenCode...">${esc(text)}</textarea>
+        <div class="agents-editor-foot">
+          <button class="btn btn-ghost btn-sm" id="agents-insert-template">Insert template</button>
+          <span class="setting-hint">Saving backs up the current file first. OpenCode reads the change on the next session.</span>
+        </div>`,
+      actions: [
+        { label: "Cancel", kind: "ghost" },
+        {
+          label: "Save AGENTS.md", kind: "primary",
+          onClick: async () => {
+            const area = $("#agents-editor");
+            if (!area) return;
+            const backup = await api.saveAgents(path, area.value);
+            await refreshAgents();
+            await refreshHealth();
+            toast(backup ? `Saved with backup ${basename(backup)}` : "AGENTS.md created", "ok");
+          },
+        },
+      ],
+    });
+
+    setTimeout(() => {
+      const area = $("#agents-editor");
+      area?.focus();
+      $("#agents-insert-template")?.addEventListener("click", () => {
+        if (!area) return;
+        if (area.value.trim()) {
+          area.setRangeText(`\n${template}`, area.selectionStart, area.selectionEnd, "end");
+        } else {
+          area.value = template;
+        }
+        area.focus();
+      });
+    }, 30);
+  }).catch((err) => toast(String(err?.message ?? err), "error"));
+}
+
+async function deleteAgentsFile(path) {
+  const ok = await confirmDialog({
+    title: "Delete AGENTS.md?",
+    messageHTML: `The file is copied to <code>recycle/agents</code> and then removed from its folder. You can restore it manually from there.`,
+    confirmLabel: "Delete file",
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    await api.deleteAgents(path);
+    await refreshAgents();
+    await refreshHealth();
+    toast("AGENTS.md moved to the recycle folder", "ok");
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+async function forgetAgentsProject(path) {
+  try {
+    await api.removeAgentsProject(path);
+    await refreshAgents();
+    toast("Project removed from AGENTS.md management", "ok");
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+/* ═══════════════ per-installation launch arguments ═══════════════ */
+
+function editLaunchArgs(versionId) {
+  const current = state.launchArgs[versionId] ?? "";
+  openModal({
+    title: `Launch arguments — ${versionId}`,
+    bodyHTML: `
+      <div class="field">
+        <label for="launch-args">Extra CLI arguments</label>
+        <input id="launch-args" type="text" value="${esc(current)}" placeholder="e.g. --model gpt-5 --agent build" autocomplete="off" spellcheck="false" />
+        <span class="setting-hint">Appended every time this installation is launched from the control centre. Leave empty to clear. No OpenCode config file is modified.</span>
+      </div>
+      <div class="args-preview"><span class="args-preview-label">command</span><code>${esc(versionId)} ${esc(current || "…")}</code></div>`,
+    actions: [
+      { label: "Cancel", kind: "ghost" },
+      {
+        label: "Save arguments", kind: "primary",
+        onClick: async () => {
+          const args = $("#launch-args").value.trim();
+          await api.setLaunchArgs(versionId, args);
+          state.launchArgs = await api.listLaunchArgs();
+          renderVersionCards();
+          toast(args ? `Launch arguments saved for ${versionId}` : `Launch arguments cleared for ${versionId}`, "ok");
+        },
+      },
+    ],
+  });
+  setTimeout(() => $("#launch-args")?.focus(), 30);
 }
 
 /* ═══════════════ MCP matrix ═══════════════ */
@@ -1467,11 +1930,86 @@ async function renderBackups() {
         <span class="backup-version">${esc(b.version_id)}</span>
         <span class="backup-time">${esc(formatTime(b.created))}</span>
         <span class="backup-file" title="${esc(b.file)}">${esc(b.file)}</span>
-        <button class="mini-link" data-restore-backup="${esc(b.id)}" title="Restore this backup">restore</button>
+        <span class="backup-actions">
+          <button class="mini-link" data-diff-backup="${esc(b.id)}" data-backup-version="${esc(b.version_id)}" title="Compare this backup with the current config">diff</button>
+          <button class="mini-link" data-restore-backup="${esc(b.id)}" title="Restore this backup">restore</button>
+        </span>
       </div>`).join("");
   } catch (err) {
     host.innerHTML = `<div class="setting-hint" style="padding:10px 2px">Could not list backups: ${esc(String(err))}</div>`;
   }
+}
+
+async function openBackupDiff(id, versionId) {
+  let backupText;
+  try {
+    backupText = await api.readBackup(id);
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+    return;
+  }
+  let currentText = "";
+  let currentError = null;
+  try {
+    currentText = await api.getConfigRaw(versionId);
+  } catch (err) {
+    currentError = String(err?.message ?? err);
+  }
+  const rows = simpleLineDiff(backupText, currentText);
+  const added = rows.filter((r) => r.type === "add").length;
+  const removed = rows.filter((r) => r.type === "del").length;
+  openModal({
+    title: `Backup vs current — ${versionId}`,
+    wide: true,
+    bodyHTML: `
+      <div class="diff-meta">
+        <span class="diff-pill diff-pill-add">+${added} added</span>
+        <span class="diff-pill diff-pill-del">−${removed} removed</span>
+        <span class="setting-hint">Selected backup on the left (removed lines), current config on the right (added lines).</span>
+      </div>
+      ${currentError ? `<div class="vc-error">${icon("alert", 14)}<span>Current config unreadable: ${esc(currentError)}</span></div>` : ""}
+      <div class="diff-view">${rows.map((r) => `
+        <div class="diff-line ${r.type}"><span class="diff-sign">${r.type === "add" ? "+" : r.type === "del" ? "−" : " "}</span><span class="diff-text">${esc(r.text) || " "}</span></div>`).join("")}</div>`,
+    actions: [{ label: "Close", kind: "ghost" }],
+  });
+}
+
+function simpleLineDiff(oldText, newText) {
+  const a = String(oldText).replace(/\r\n/g, "\n").split("\n");
+  const b = String(newText).replace(/\r\n/g, "\n").split("\n");
+  const n = a.length;
+  const m = b.length;
+  if (n * m > 1_200_000) {
+    return [
+      ...a.map((text) => ({ type: "del", text })),
+      ...b.map((text) => ({ type: "add", text })),
+    ];
+  }
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j]
+        ? dp[i + 1][j + 1] + 1
+        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const rows = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      rows.push({ type: "same", text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rows.push({ type: "del", text: a[i++] });
+    } else {
+      rows.push({ type: "add", text: b[j++] });
+    }
+  }
+  while (i < n) rows.push({ type: "del", text: a[i++] });
+  while (j < m) rows.push({ type: "add", text: b[j++] });
+  return rows;
 }
 
 async function restoreBackup(id) {
@@ -1496,6 +2034,231 @@ function renderAbout() {
   if (!state.appInfo) return;
   $("#about-version").textContent = `v${state.appInfo.version} · ${state.appInfo.platform} · data: ${state.appInfo.data_dir}`;
   $("#settings-store-path").textContent = state.appInfo.store_path;
+}
+
+/* ═══════════════ command palette ═══════════════ */
+
+const palette = { mode: "actions", items: [], sel: 0, token: 0, timer: null, escHandler: null };
+
+function paletteActions() {
+  return [
+    { kind: "action", title: "Go to Dashboard", desc: "Folder search, pinned projects and recents", icon: "grid", group: "Navigate", run: () => goto("dashboard") },
+    { kind: "action", title: "Go to Projects", desc: "Browse the folder index, pins and index roots", icon: "folder", group: "Navigate", run: () => goto("projects") },
+    { kind: "action", title: "Go to Installations", desc: "Detected OpenCode versions, binaries and configs", icon: "layers", group: "Navigate", run: () => goto("versions") },
+    { kind: "action", title: "Go to AGENTS.md", desc: "Global rules and project instruction files", icon: "file", group: "Navigate", run: () => goto("agents") },
+    { kind: "action", title: "Go to Health", desc: "Audit configs, skill links and the folder index", icon: "activity", group: "Navigate", run: () => goto("health") },
+    { kind: "action", title: "Go to MCP Servers", desc: "Toggle and sync servers across installations", icon: "server", group: "Navigate", run: () => goto("mcps") },
+    { kind: "action", title: "Go to Skills", desc: "Local and shared skills per installation", icon: "star", group: "Navigate", run: () => goto("skills") },
+    { kind: "action", title: "Go to Settings", desc: "Theme, terminal, indexing and backups", icon: "gear", group: "Navigate", run: () => goto("settings") },
+    { kind: "action", title: "Rescan folders & installations", desc: "Rebuild the folder index and re-detect PATH shims", icon: "refresh", group: "Actions", run: () => $("#btn-rescan-top")?.click() },
+    { kind: "action", title: "Back up all configs", desc: "Timestamped copy of every opencode.json", icon: "shield", group: "Actions", run: () => backupNow() },
+    { kind: "action", title: "Run health checks", desc: "Refresh the diagnostics on the Health page", icon: "activity", group: "Actions", run: () => { goto("health"); return refreshHealth(); } },
+    { kind: "action", title: "New global AGENTS.md", desc: "Create shared rules for an installation", icon: "file", group: "Actions", run: () => { goto("agents"); return newGlobalAgents(); } },
+    { kind: "action", title: "Add project AGENTS.md", desc: "Manage instructions for another folder", icon: "folder", group: "Actions", run: () => { goto("agents"); return addAgentsProject(); } },
+    { kind: "action", title: "Add MCP server", desc: "Choose exactly which installations receive it", icon: "plus", group: "Actions", run: () => openAddMcpModal() },
+    { kind: "action", title: "Create skill", desc: "Scaffold SKILL.md in the installations you pick", icon: "zap", group: "Actions", run: () => openCreateSkillModal() },
+    { kind: "action", title: "Import skill folder", desc: "Copy an existing skill into selected installations", icon: "package", group: "Actions", run: () => openImportSkillModal() },
+    { kind: "action", title: "Open shared skills folder", desc: "Reveal the linked skills directory in Explorer", icon: "folder", group: "Files", run: () => api.openSharedSkillsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
+    { kind: "action", title: "Open backups folder", desc: "Browse timestamped config backups", icon: "file", group: "Files", run: () => api.openBackupsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
+    { kind: "action", title: "Open AGENTS.md backups", desc: "Browse saved instruction-file versions", icon: "file", group: "Files", run: () => api.openAgentsBackupsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
+    { kind: "action", title: "Open data folder", desc: "Settings, index and backup storage", icon: "file", group: "Files", run: () => api.openDataDir().catch((err) => toast(String(err?.message ?? err), "error")) },
+    { kind: "action", title: "Export settings", desc: "Save a copy of store.json to Downloads", icon: "download", group: "Files", run: async () => {
+      const path = await api.exportSettings();
+      toast(`Settings exported to ${path}`, "ok");
+    } },
+    { kind: "action", title: "Toggle theme", desc: "Switch between dark and light", icon: "sun", group: "Appearance", run: () => $("#theme-quick")?.click() },
+    { kind: "action", title: "Keyboard shortcuts", desc: "Show every shortcut in the app", icon: "keyboard", group: "Help", run: () => showShortcuts() },
+  ];
+}
+
+function openPalette(mode = "actions") {
+  const root = $("#palette-root");
+  if (!root) return;
+  if ($("#palette-backdrop")) closePalette();
+  palette.mode = mode;
+  palette.sel = 0;
+  palette.token++;
+  root.innerHTML = `
+    <div class="palette-backdrop" id="palette-backdrop">
+      <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+        <div class="palette-search">
+          ${icon("search", 18)}
+          <input id="palette-input" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="${mode === "actions" ? "Search actions…" : "Search folders…  type > for actions"}" />
+          <kbd class="kbd">Esc</kbd>
+        </div>
+        <div class="palette-list" id="palette-list" role="listbox"></div>
+        <div class="palette-foot">
+          <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> navigate</span>
+          <span><kbd class="kbd">Enter</kbd> run</span>
+          <span class="palette-foot-hint">${mode === "actions" ? "Ctrl+P opens folder search" : "Type > for actions"}</span>
+        </div>
+      </div>
+    </div>`;
+  const input = $("#palette-input");
+  input.addEventListener("input", () => {
+    palette.sel = 0;
+    clearTimeout(palette.timer);
+    palette.timer = setTimeout(() => renderPalette(), 60);
+  });
+  input.addEventListener("keydown", onPaletteKey);
+  $("#palette-backdrop").addEventListener("mousedown", (e) => {
+    if (e.target.id === "palette-backdrop") closePalette();
+  });
+  palette.escHandler = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closePalette();
+    }
+  };
+  document.addEventListener("keydown", palette.escHandler, true);
+  renderPalette();
+  setTimeout(() => {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, 20);
+}
+
+function closePalette() {
+  clearTimeout(palette.timer);
+  if (palette.escHandler) {
+    document.removeEventListener("keydown", palette.escHandler, true);
+    palette.escHandler = null;
+  }
+  const root = $("#palette-root");
+  if (root) root.innerHTML = "";
+  palette.items = [];
+}
+
+async function renderPalette() {
+  const input = $("#palette-input");
+  if (!input) return;
+  const raw = input.value;
+  const actionsMode = palette.mode === "actions" || raw.trimStart().startsWith(">");
+  const q = (actionsMode ? raw.replace(/^>\s*/, "") : raw).trim().toLowerCase();
+  const token = ++palette.token;
+
+  let items;
+  if (actionsMode) {
+    items = paletteActions()
+      .filter((a) => !q || `${a.title} ${a.group} ${a.desc}`.toLowerCase().includes(q))
+      .slice(0, 40);
+  } else {
+    try {
+      const hits = await api.searchFolders(raw, 20);
+      if (token !== palette.token) return;
+      items = hits.map((h) => ({
+        kind: "folder",
+        title: h.name,
+        desc: h.path,
+        path: h.path,
+        icon: h.kind === "project" ? "project" : "folder",
+      }));
+    } catch {
+      items = [];
+    }
+  }
+  if (token !== palette.token) return;
+  palette.items = items;
+  if (palette.sel >= items.length) palette.sel = Math.max(0, items.length - 1);
+  renderPaletteList(actionsMode, q);
+}
+
+function renderPaletteList(actionsMode, q) {
+  const host = $("#palette-list");
+  if (!host) return;
+  if (!palette.items.length) {
+    host.innerHTML = actionsMode
+      ? `<div class="palette-empty">No action matches “${esc(q)}”.</div>`
+      : `<div class="palette-empty">No folder matches “${esc(q)}”. Try a shorter query, or type > for actions.</div>`;
+    return;
+  }
+  host.innerHTML = palette.items.map((it, i) => `
+    <button class="palette-item ${i === palette.sel ? "active" : ""}" type="button" role="option" data-palette-index="${i}">
+      <span class="palette-item-icon">${icon(it.icon ?? "folder", 16)}</span>
+      <span class="palette-item-copy">
+        <span class="palette-item-title">${esc(it.title)}</span>
+        <span class="palette-item-desc">${esc(truncateMiddle(it.desc ?? "", 96))}</span>
+      </span>
+      ${it.group ? `<span class="palette-item-group">${esc(it.group)}</span>` : ""}
+      <span class="palette-item-enter">↵</span>
+    </button>`).join("");
+  $$("[data-palette-index]", host).forEach((btn) => {
+    btn.addEventListener("mouseenter", () => {
+      palette.sel = Number(btn.dataset.paletteIndex);
+      paintPaletteSelection();
+    });
+    btn.addEventListener("click", () => runPaletteItem(palette.items[Number(btn.dataset.paletteIndex)]));
+  });
+}
+
+function paintPaletteSelection() {
+  const host = $("#palette-list");
+  if (!host) return;
+  $$(".palette-item", host).forEach((el, idx) => el.classList.toggle("active", idx === palette.sel));
+  $(".palette-item.active", host)?.scrollIntoView({ block: "nearest" });
+}
+
+function onPaletteKey(e) {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closePalette();
+    return;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    if (!palette.items.length) return;
+    const delta = e.key === "ArrowDown" ? 1 : -1;
+    palette.sel = (palette.sel + delta + palette.items.length) % palette.items.length;
+    paintPaletteSelection();
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    runPaletteItem(palette.items[palette.sel]);
+  }
+}
+
+function runPaletteItem(item) {
+  if (!item) return;
+  const isFolder = item.kind === "folder";
+  closePalette();
+  if (isFolder) {
+    const def = defaultVersionId();
+    if (def) launchFolder(item.path, def);
+    else toast("No OpenCode installation detected on PATH", "error");
+    return;
+  }
+  Promise.resolve(item.run?.()).catch((err) => toast(String(err?.message ?? err), "error"));
+}
+
+/* ═══════════════ keyboard help ═══════════════ */
+
+function showShortcuts() {
+  const row = (keys, label) => `
+    <div class="shortcut-row">
+      <div class="shortcut-keys">${keys.map((k) => `<kbd class="kbd">${esc(k)}</kbd>`).join("")}</div>
+      <span class="shortcut-label">${esc(label)}</span>
+    </div>`;
+  openModal({
+    title: "Keyboard shortcuts",
+    wide: true,
+    bodyHTML: `
+      <div class="shortcut-grid">
+        ${row(["Ctrl", "K"], "Focus the folder search on the Dashboard")}
+        ${row(["Ctrl", "Shift", "P"], "Open the command palette")}
+        ${row(["Ctrl", "P"], "Open the folder palette")}
+        ${row(["Enter"], "Launch the selected folder in the default installation")}
+        ${row(["Ctrl", "1…9"], "Launch the selected folder in installation 1…9")}
+        ${row(["Alt", "1…8"], "Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings")}
+        ${row(["↑", "↓"], "Move through search results or palette items")}
+        ${row(["/"], "Focus the folder search from anywhere")}
+        ${row(["?"], "Show this shortcut sheet")}
+        ${row(["Esc"], "Close a dialog or the command palette")}
+      </div>`,
+    actions: [{ label: "Got it", kind: "primary" }],
+  });
 }
 
 /* ═══════════════ boot ═══════════════ */

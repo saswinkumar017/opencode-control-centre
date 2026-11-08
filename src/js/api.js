@@ -11,6 +11,17 @@ export const api = {
   updateSettings: (patch) => invoke("update_settings", { patch }),
   resetSettings: () => invoke("reset_settings"),
   setAlias: (version_id, alias) => invoke("set_alias", { versionId: version_id, alias }),
+  listLaunchArgs: () => invoke("list_launch_args"),
+  setLaunchArgs: (version_id, args) => invoke("set_launch_args", { versionId: version_id, args }),
+  getDiagnostics: () => invoke("get_diagnostics"),
+
+  listAgents: () => invoke("list_agents"),
+  readAgents: (path) => invoke("read_agents", { path }),
+  saveAgents: (path, text) => invoke("save_agents", { path, text }),
+  deleteAgents: (path) => invoke("delete_agents", { path }),
+  addAgentsProject: (path) => invoke("add_agents_project", { path }),
+  removeAgentsProject: (path) => invoke("remove_agents_project", { path }),
+  openAgentsBackupsDir: () => invoke("open_agents_backups_dir"),
 
   listPins: () => invoke("list_pins"),
   addPin: (path, label) => invoke("add_pin", { path, label: label ?? null }),
@@ -44,6 +55,7 @@ export const api = {
   backupAll: () => invoke("backup_all"),
   listBackups: () => invoke("list_backups"),
   restoreBackup: (id) => invoke("restore_backup", { id }),
+  readBackup: (id) => invoke("read_backup", { id }),
   openBackupsDir: () => invoke("open_backups_dir"),
 
   launchOpencode: (version_id, folder, args) => invoke("launch_opencode", { versionId: version_id, folder, args: args ?? null }),
