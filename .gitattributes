@@ -1,0 +1,21 @@
+# Normalise text files to LF in the repository.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF so cmd.exe and PowerShell behave predictably.
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.exe binary
+
+# Generated files
+src-tauri/Cargo.lock linguist-generated=false
+package-lock.json linguist-generated=true

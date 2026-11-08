@@ -1,73 +1,181 @@
 # OpenCode Control Centre
 
-A fast, lightweight desktop control panel for **every OpenCode installation on your machine**.
-Built with **Tauri 2 + Rust** — native webview, no bundled Chromium, no Electron overhead.
+A fast, lightweight desktop control panel for **every OpenCode installation on
+your machine**. Built with **Tauri 2 + Rust** and a dependency-free vanilla
+frontend: a native webview, no bundled Chromium, no Electron overhead.
 
-## The problem it solves
+> Search any project folder, launch any OpenCode version into it, and manage
+> MCP servers, skills and config backups across isolated installations from one
+> keyboard-first window.
 
-Opening OpenCode in a deeply nested project folder means: File Manager → drive → `Projects` →
-`exp` → `client` → `feature-branch` → finally the folder, then start opencode, repeat for every
-project. If you run **multiple isolated OpenCode installations** (e.g. plain `opencode` v1,
-`opencode-omo`, `opencode-v2`), each with its own MCP servers and skills, it gets worse:
+## Why this exists
 
-- **Folder searching** — this app indexes every folder under your chosen roots (projects are
-  auto-detected via `.git`, `package.json`, `Cargo.toml`, …) with fuzzy search, pinned folders,
-  keyboard-first launch (`Ctrl+K`, arrows, `Enter`, `Ctrl+1..9`).
-- **Scattered MCP config** — each installation stores MCP servers in its own `opencode.json`
-  (v1 stores them under `mcp`, v2 under `mcp.servers`). The MCP matrix shows every server across
-  every installation and lets you toggle, install-copy, edit or remove **per installation**,
-  with an automatic timestamped backup before every single write.
-- **Scattered skills** — Local skills (copied per installation) vs Shared skills (linked folders
-  from each config). Add new skills per installation, create new ones from a template, import a
-  folder, or preview any SKILL.md — all in one matrix.
-- **Custom targeting** — every add/create flow asks exactly *which installations* get it:
-  all, or just v2 / omo / plain+omo — your decision, per action.
+Opening OpenCode in a deeply nested project usually means: File Manager → drive
+→ `Projects` → `exp` → `client` → `feature-branch` → the folder → start
+OpenCode. Repeat for every project. If you also run multiple isolated OpenCode
+installations (for example `opencode`, `opencode-omo` and `opencode-v2`), each
+one has its own MCP servers, skills and config file, which makes the routine
+worse.
 
-**Nothing is hardcoded.** Installations are discovered by scanning `PATH` for `opencode*`
-shims (cmd / bat / ps1 / exe), parsing the shim to learn its isolated config home (XDG /
-`OPENCODE_*` vars), and reading its config. Your friend installs this and it just works —
-their own shims are detected automatically. Installations can be renamed, re-pointed and the
-list is re-scannable in one click.
+OpenCode Control Centre solves that:
+
+- **Folder search** — indexes the roots you choose, detects projects via `.git`,
+  `package.json`, `Cargo.toml` and similar markers, and provides fuzzy search,
+  pins, recents and keyboard-first launching.
+- **Per-installation targeting** — adding an MCP server or skill asks exactly
+  which detected installations should receive it, never all-or-nothing.
+- **One place for every config** — a matrix of MCP servers and skills across all
+  installations, with backup-before-every-write.
+- **Health** — an action-oriented audit of config files, skill links,
+  index roots, MCP drift, AGENTS.md size and backups.
+- **AGENTS.md management** — create and edit global instruction files per
+  installation and project-level files for any folder, with templates and
+  automatic backups.
+- **Zero hardcoded installs** — installations are discovered by scanning `PATH`
+  for `opencode*` shims and reading the shim to learn its isolated config home.
 
 ## Features
 
 | Area | What you get |
 | --- | --- |
-| **Dashboard** | Quick launch hero search (fuzzy, keyboard-driven), pinned projects, recent sessions, live stats |
-| **Projects** | Indexed folder browser, pin/unpin, per-version launch chips, copy path, desktop shortcut generator, index root management |
-| **Installations** | Auto-detected cards: version, binary, config health, MCP/skills usage bars, copy binary path, backup, edit raw JSON, set default |
-| **MCP Servers** | Matrix across installations — toggle enable, install-copy from another installation, edit raw JSON per installation, add new (local command or remote URL) with per-installation targeting, remove |
-| **Skills** | Matrix of local vs shared skills, per-installation install/copy, import folder, create from template, preview SKILL.md, unlink shared folders per-installation, remove with recoverable recycle folder |
-| **Backups** | Every config write auto-creates a timestamped backup (keeps last 30 per installation), restore with one click |
-| **Settings** | Dark / Light / System theme, 6 accent colours, terminal choice (Auto / Windows Terminal / PowerShell / cmd), default installation, close-to-tray, global shortcut (`Ctrl+Shift+Space`), auto-reindex |
-| **Tray & shortcut** | Lives in the system tray, toggles with `Ctrl+Shift+Space`, left-click tray toggles the window |
+| **Dashboard** | Fuzzy folder search, pinned projects, recent sessions, live stats and a keyboard hint |
+| **Projects** | Indexed folder browser, pin/unpin, per-installation launch chips, copy path, desktop shortcut generation, index-root management |
+| **Installations** | Auto-detected cards with version, binary, config health, MCP/skill usage, per-installation launch arguments, raw JSON editor and default selection |
+| **AGENTS.md** | Global instruction files per installation and project-level files for any folder; create, edit, template, delete (recoverable) and browse automatic backups |
+| **Health** | Config validity, shared config homes, missing shared skill folders, local skills without `SKILL.md`, missing roots, stale index, MCP drift, AGENTS.md size and backup usage — each finding has a direct action, and the report can be copied |
+| **MCP Servers** | Matrix across installations: enable/disable per cell, copy a definition into other installations, edit raw JSON, add local/remote servers with per-installation targeting, remove |
+| **Skills** | Local vs shared skill matrix, install/copy per installation, import a folder, create from a template, preview `SKILL.md`, unlink shared folders, recoverable removal |
+| **Backups** | Timestamped backup before every write (last 30 per installation), restore in one click, and a diff view against the current config |
+| **Settings** | Dark / Light / System theme, six accent colours, terminal selection, default installation, close-to-tray, global shortcut, auto-reindex, launch-argument defaults, settings export |
+| **Command palette** | `Ctrl+Shift+P` for every action, `Ctrl+P` for folders, `?` for the full shortcut sheet |
+| **Tray & shortcut** | Lives in the system tray, toggles with `Ctrl+Shift+Space`, left-click toggles the window |
 
-## Performance & resource footprint
+## Screenshots
 
-- Native WebView2 (no Chromium bundled) — typically **< 60 MB RAM** at idle
-- Rust backend, folder index cached on disk (`index.json`) — instant search, background reindex
-- No background daemons, no telemetry, no network calls — 100% local
-- Release binary built with LTO, `panic=abort`, stripped symbols
+Screenshots are intentionally not checked in yet. Run the app and take a look —
+the UI adapts to both themes and six accents.
 
-## Build
+## Quick start
+
+### Prerequisites
+
+- Windows 10 or 11 (primary target; macOS has partial launch support, Linux is
+  untested)
+- [Node.js](https://nodejs.org/) 18+
+- [Rust](https://rustup.rs/) stable toolchain
+- MSVC Build Tools and the WebView2 runtime (both usually present on Windows
+  development machines)
+
+### Run from source
 
 ```bash
 npm install
-npx tauri build          # full bundle (MSI/NSIS — requires network access to the Tauri bundle tooling)
-npx tauri build --no-bundle   # just the optimized exe
+npm run dev
 ```
 
-Requires: Node.js 18+, Rust (stable), MSVC Build Tools on Windows.
-If `npx tauri` reports `cargo ... not found`, add `%USERPROFILE%\.cargo\bin` to your PATH.
+If `npx tauri` reports `cargo: not found`, add `%USERPROFILE%\.cargo\bin` to
+your `PATH` and reopen the terminal.
 
-## Data locations
+### Build
+
+```bash
+npm run build        # NSIS installer
+npm run build:exe    # optimized executable only (no bundle tooling/network)
+```
+
+The portable packaging script is also available:
+
+```powershell
+./package.ps1
+```
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` or `/` | Focus folder search |
+| `Ctrl+P` | Folder palette |
+| `Ctrl+Shift+P` | Command palette |
+| `Enter` | Launch the selected folder in the default installation |
+| `Ctrl+1…9` | Launch the selected folder in installation 1…9 |
+| `Alt+1…8` | Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings |
+| `↑` / `↓` | Move through results or palette items |
+| `?` | Keyboard shortcut sheet |
+| `Esc` | Close a dialog or the palette |
+
+## How detection works
+
+1. The backend scans the directories on `PATH` for `opencode*` shims
+   (`.cmd`, `.bat`, `.ps1`, `.exe` or an extensionless shim).
+2. It reads the shim as text and extracts assignments such as
+   `$env:XDG_CONFIG_HOME`, `$env:OPENCODE_CONFIG_DIR`, `set "ROOT=..."` and
+   PowerShell variables, expanding references between them.
+3. The resolved config home is inspected: `opencode.json` is parsed, the MCP
+   layout is detected (`mcp` for v1, `mcp.servers` for v2), and local/shared
+   skills are counted.
+4. Nothing is hardcoded to a specific machine. Rename an installation, add
+   another shim, or move a config home — the next rescan picks it up.
+
+## Data and privacy
+
+Everything is local. There are no network requests, no telemetry and no
+accounts.
 
 | What | Where |
 | --- | --- |
-| App data | `%APPDATA%\opencode-control-centre\` (store.json, backups/, recycle/, index.json) |
-| Installations | wherever your `opencode*` shims live on `PATH` (auto-detected) |
-| Config backups | `%APPDATA%\opencode-control-centre\backups\<installation>\opencode-<timestamp>.json` |
+| App data | `%APPDATA%\opencode-control-centre\` |
+| Settings, pins, recents, launch args | `store.json` |
+| Folder index cache | `index.json` |
+| Config backups | `backups\<installation>\opencode-<timestamp>.json` |
+| AGENTS.md backups | `agents-backups\` |
+| Recoverable removals | `recycle\` |
+| Generated shortcuts | `launchers\` |
+
+Every config mutation creates a backup first. Backups are pruned to 30 per
+installation.
+
+## Project structure
+
+```text
+src/
+  index.html          application shell and page markup
+  styles.css          design system, themes and components
+  theme-init.js       pre-paint theme restore
+  js/app.js           application state, rendering and wiring
+  js/api.js           typed wrapper around Tauri invoke
+  js/ui.js            escaping, icons, toasts, modals, dialogs
+src-tauri/src/
+  main.rs             commands, tray, window, global shortcut
+  detect.rs           PATH shim detection and config analysis
+  configf.rs          config mutations, MCP/skills, backups
+  agents.rs           global and project AGENTS.md management
+  indexf.rs           folder index and fuzzy search
+  health.rs           diagnostics engine
+  launch.rs           OpenCode and terminal launching
+  store.rs            local store and settings
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data flow, safety
+invariants and extension guide.
+
+## Development
+
+```bash
+npm run check        # syntax-check the frontend ES modules
+npm run test         # Rust unit tests
+npm run format       # cargo fmt
+npm run lint         # cargo clippy -D warnings
+```
+
+The frontend has no bundler: edit the files in `src/` and the Tauri webview
+reloads them. Rust changes require a restart of `npm run dev`.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md) first. For security issues, follow
+[SECURITY.md](SECURITY.md) instead of opening a public issue.
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Aswin Kumar S
