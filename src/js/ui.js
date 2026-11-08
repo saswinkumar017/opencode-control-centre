@@ -9,6 +9,11 @@ export const esc = (s) =>
 /* ── icons (feather-style, stroke) ─────────────────────────────── */
 const ICONS = {
   folder: '<path d="M3 8.2A2.2 2.2 0 0 1 5.2 6h4.1l2 2.3h7.5A2.2 2.2 0 0 1 21 10.5v6.3a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 16.8Z"/>',
+  folderOpen: '<path d="M3.4 10h17.2l-1.9 7.6a2 2 0 0 1-1.9 1.4H6a2 2 0 0 1-2-1.6L3 10Z"/><path d="M3.4 10V7a2 2 0 0 1 2-2h3.7l2 2h6.9a2 2 0 0 1 2 2v1"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  fileCode: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="m10.5 12.5-2 2 2 2M13.5 12.5l2 2-2 2"/>',
+  fileText: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9.5 12.5h5M9.5 16h5"/>',
+  fileImage: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-8 8"/>',
   project: '<path d="M3 8.2A2.2 2.2 0 0 1 5.2 6h4.1l2 2.3h7.5A2.2 2.2 0 0 1 21 10.5v6.3a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 16.8Z"/><path d="M8.5 14.5h7"/>',
   star: '<path d="M12 2.7 14.8 9.3l7.2.6-5.5 4.8 1.7 7-6.2-3.7-6.2 3.7 1.7-7L4 9.9l7.2-.6L12 2.7Z"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',

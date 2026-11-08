@@ -34,6 +34,12 @@ export const api = {
   rebuildIndex: () => invoke("rebuild_index"),
   searchFolders: (query, limit) => invoke("search_folders", { query, limit: limit ?? 40 }),
 
+  workspaceStats: () => invoke("workspace_stats"),
+  rebuildWorkspaceIndex: () => invoke("rebuild_workspace_index"),
+  listWorkspaceDir: (path) => invoke("list_workspace_dir", { path }),
+  searchWorkspace: (query, limit) => invoke("search_workspace", { query, limit: limit ?? 80 }),
+  workspaceAgentsPath: (folder) => invoke("workspace_agents_path", { folder }),
+
   listMcps: () => invoke("list_mcps"),
   toggleMcp: (version_id, name, enable) => invoke("toggle_mcp", { versionId: version_id, name, enable }),
   installMcp: (name, target_ids) => invoke("install_mcp", { name, targetIds: target_ids }),

@@ -34,6 +34,18 @@ const state = {
   results: [],
   searchSel: -1,
   loading: false,
+  workspace: {
+    stats: null,
+    roots: [],
+    loaded: new Map(),
+    entries: new Map(),
+    expanded: new Set(),
+    loading: new Set(),
+    selected: null,
+    results: [],
+    building: false,
+    started: false,
+  },
 };
 
 const DEFAULT_THEME = "dark";
@@ -45,6 +57,7 @@ async function init() {
   wireTopbar();
   wireDashboard();
   wireProjectsPage();
+  wireWorkspacePage();
   wireMcpsPage();
   wireSkillsPage();
   wireSettingsPage();
@@ -63,10 +76,11 @@ async function init() {
 async function refreshAll() {
   state.loading = true;
   try {
-    const [versions, settings, pins, recents, stats, mcps, skills, launchArgs, diagnostics, agents] = await Promise.all([
+    const [versions, settings, pins, recents, stats, mcps, skills, launchArgs, diagnostics, agents, workspace] = await Promise.all([
       api.detect(), api.getSettings(), api.listPins(), api.listRecents(),
       api.indexStats(), api.listMcps(), api.listSkills(),
       api.listLaunchArgs(), api.getDiagnostics(), api.listAgents(),
+      api.workspaceStats(),
     ]);
     state.versions = versions;
     state.settings = settings;
@@ -78,6 +92,8 @@ async function refreshAll() {
     state.launchArgs = launchArgs;
     state.diagnostics = diagnostics;
     state.agents = agents;
+    state.workspace.stats = workspace;
+    state.workspace.roots = workspace.roots;
 
     applyAppearance(settings.theme, settings.accent);
     renderStatusPill();
@@ -93,6 +109,12 @@ async function refreshAll() {
     renderAgents();
     renderSettings();
     renderProjects();
+    ensureWorkspaceTree()
+      .then(() => {
+        renderWorkspacePage();
+        renderHeroResults(stateToQuery());
+      })
+      .catch((err) => toast(String(err?.message ?? err), "error"));
     if (!state.appInfo) {
       state.appInfo = await api.appInfo().catch(() => null);
       renderAbout();
@@ -106,9 +128,13 @@ async function refreshAll() {
 
 async function refreshIndexOnly() {
   state.indexStats = await api.indexStats();
+  state.workspace.stats = await api.workspaceStats();
+  state.workspace.roots = state.workspace.stats.roots;
   renderIndexMeta();
   renderProjects();
+  renderWorkspacePage();
   renderHeroResults(stateToQuery());
+  renderBadges();
 }
 
 async function refreshVersions() {
@@ -137,6 +163,7 @@ const stateToQuery = () => $("#hero-search")?.value ?? "";
 const PAGE_TITLES = {
   dashboard: "Dashboard",
   projects: "Projects",
+  workspace: "Workspace",
   versions: "Installations",
   agents: "AGENTS.md",
   health: "Health",
@@ -151,6 +178,7 @@ function goto(page) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $("#topbar-title").textContent = PAGE_TITLES[page] ?? page;
   if (page === "health") refreshHealth();
+  if (page === "workspace") ensureWorkspacePage();
 }
 
 function wireNav() {
@@ -186,15 +214,15 @@ function wireGlobalKeys() {
     if ((e.ctrlKey || e.metaKey) && /^[1-9]$/.test(e.key) && state.page === "dashboard") {
       const v = state.versions[Number(e.key) - 1];
       const sel = selectedResult();
-      if (v && sel) {
+      if (v && sel && sel.kind !== "file") {
         e.preventDefault();
         launchFolder(sel.path, v.id);
       }
       return;
     }
-    if (e.altKey && /^[1-8]$/.test(e.key)) {
+    if (e.altKey && /^[1-9]$/.test(e.key)) {
       e.preventDefault();
-      const pages = ["dashboard", "projects", "versions", "agents", "health", "mcps", "skills", "settings"];
+      const pages = ["dashboard", "projects", "workspace", "versions", "agents", "health", "mcps", "skills", "settings"];
       goto(pages[Number(e.key) - 1]);
       return;
     }
@@ -226,8 +254,13 @@ function wireTopbar() {
     btn.classList.add("spinning");
     try {
       await api.rebuildIndex();
+      await api.rebuildWorkspaceIndex();
       await refreshVersions();
       await refreshHealth();
+      await refreshIndexOnly();
+      resetWorkspaceTree();
+      await ensureWorkspaceTree();
+      renderHeroResults(stateToQuery());
       toast("Installations and folder index rescanned", "ok");
     } catch (err) {
       toast(String(err?.message ?? err), "error");
@@ -284,6 +317,12 @@ function renderBadges() {
   if (agentsBadge) {
     const existing = (state.agents ?? []).filter((a) => a.exists).length;
     agentsBadge.textContent = existing > 0 ? String(existing) : "–";
+  }
+
+  const workspaceBadge = $("#badge-workspace");
+  if (workspaceBadge) {
+    const total = state.workspace?.stats?.total ?? 0;
+    workspaceBadge.textContent = total > 0 ? wsCompact(total) : "–";
   }
 
   const badge = $("#badge-health");
@@ -397,6 +436,10 @@ function wireDashboard() {
       e.preventDefault();
       const sel = selectedResult() ?? state.results[0];
       if (!sel) return;
+      if (sel.kind === "file") {
+        api.openPath(sel.path).catch((err) => toast(String(err?.message ?? err), "error"));
+        return;
+      }
       const def = defaultVersionId();
       if (def) launchFolder(sel.path, def);
       else toast("No OpenCode installation detected on PATH", "error");
@@ -424,13 +467,79 @@ function wireDashboard() {
   $("#qa-backup").addEventListener("click", backupNow);
   $("#qa-rescan").addEventListener("click", async (e) => {
     const b = e.currentTarget;
-    await api.rebuildIndex();
-    await refreshVersions();
-    toast("Folder index rebuilt", "ok");
+    b.classList.add("spinning");
+    try {
+      await api.rebuildIndex();
+      await api.rebuildWorkspaceIndex();
+      await refreshVersions();
+      await refreshIndexOnly();
+      resetWorkspaceTree();
+      await ensureWorkspaceTree();
+      renderHeroResults(stateToQuery());
+      toast("Folder and workspace indexes rebuilt", "ok");
+    } finally {
+      b.classList.remove("spinning");
+    }
   });
   $("#qa-shared-skills").addEventListener("click", () =>
     api.openSharedSkillsDir().catch((err) => toast(String(err?.message ?? err), "error"))
   );
+
+  $("#dash-add-root")?.addEventListener("click", addWorkspaceRoot);
+  $("#dash-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
+  $("#dash-tree")?.addEventListener("click", onWorkspaceTreeClick);
+
+  $("#dash-versions")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-dash-launch]");
+    if (!btn || btn.disabled) return;
+    const folder = dashboardFolderPath();
+    if (!folder) {
+      toast("Pick a folder in the explorer first", "info");
+      return;
+    }
+    launchFolder(folder, btn.dataset.dashLaunch);
+  });
+
+  $("#dash-reveal")?.addEventListener("click", () => {
+    const folder = dashboardFolderPath();
+    if (!folder) {
+      toast("Pick a folder in the explorer first", "info");
+      return;
+    }
+    api.openPath(folder).catch((err) => toast(String(err?.message ?? err), "error"));
+  });
+
+  $("#dash-copy")?.addEventListener("click", () => {
+    const sel = state.workspace.selected;
+    if (!sel) {
+      toast("Nothing selected", "info");
+      return;
+    }
+    copyText(sel.path).then((ok) => toast(ok ? "Path copied" : "Copy failed", ok ? "ok" : "error"));
+  });
+
+  $("#search-results")?.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;
+    const row = e.target.closest(".result-row");
+    if (!row) return;
+    const hit = state.results[Number(row.dataset.index)];
+    if (!hit) return;
+    state.searchSel = Number(row.dataset.index);
+    activateDashboardHit(hit);
+  });
+
+  $("#search-results")?.addEventListener("dblclick", (e) => {
+    const row = e.target.closest(".result-row");
+    if (!row) return;
+    const hit = state.results[Number(row.dataset.index)];
+    if (!hit) return;
+    if (hit.kind === "file") {
+      api.openPath(hit.path).catch((err) => toast(String(err?.message ?? err), "error"));
+      return;
+    }
+    const def = defaultVersionId();
+    if (def) launchFolder(hit.path, def);
+  });
 
   // delegated clicks for results + pinned + recents
   document.addEventListener("click", onDelegatedAction);
@@ -493,9 +602,32 @@ function defaultVersionId() {
   return state.versions.find((v) => v.is_default)?.id ?? state.versions[0]?.id ?? null;
 }
 
+function dashboardFolderPath() {
+  const sel = state.workspace.selected;
+  if (!sel) return null;
+  return sel.kind === "dir" ? sel.path : wsDirname(sel.path);
+}
+
+function activateDashboardHit(hit) {
+  state.workspace.selected = {
+    path: hit.path,
+    name: hit.name,
+    kind: hit.kind === "dir" ? "dir" : "file",
+    size: hit.size ?? 0,
+    modified: hit.modified ?? 0,
+    is_agents: Boolean(hit.is_agents),
+  };
+  renderWorkspacePage();
+  $$(".result-row", $("#search-results")).forEach((row, i) =>
+    row.classList.toggle("active", i === state.searchSel)
+  );
+}
+
 function moveSearchSelection(delta) {
   if (state.results.length === 0) return;
   state.searchSel = (state.searchSel + delta + state.results.length) % state.results.length;
+  const hit = state.results[state.searchSel];
+  if (hit) activateDashboardHit(hit);
   $$(".result-row", $("#search-results")).forEach((row, i) =>
     row.classList.toggle("active", i === state.searchSel)
   );
@@ -503,46 +635,118 @@ function moveSearchSelection(delta) {
   active?.scrollIntoView({ block: "nearest" });
 }
 
+function renderDashboardExplorer() {
+  const count = $("#dash-version-count");
+  if (count) count.textContent = String(state.versions.length);
+  renderWorkspaceTrees();
+  renderDashboardLaunchPanel();
+}
+
+function versionLabel(v) {
+  const raw = String(v?.version ?? "").trim();
+  if (!raw) return "detected";
+  const first = raw.split(/\r?\n/)[0].trim();
+  if (first.length <= 24 && /^v?\d\.\d/.test(first)) return first;
+  return "detected";
+}
+
+function renderDashboardLaunchPanel() {
+  const sel = state.workspace.selected;
+  const folder = dashboardFolderPath();
+  const selHost = $("#dash-selected");
+  if (selHost) {
+    selHost.innerHTML = sel
+      ? `<div class="dash-selected-icon">${icon(sel.kind === "dir" ? "folderOpen" : "file", 16)}</div>
+         <div class="dash-selected-copy">
+           <div class="dash-selected-name">${esc(sel.kind === "dir" ? sel.name : `${sel.name}`)}</div>
+           <div class="dash-selected-path" title="${esc(sel.path)}">${esc(truncateMiddle(sel.path, 58))}</div>
+         </div>`
+      : `<div class="dash-selected-empty">Select a folder in the tree or a search result, then launch any installation here.</div>`;
+  }
+
+  const host = $("#dash-versions");
+  if (!host) return;
+  if (state.versions.length === 0) {
+    host.innerHTML = `<div class="dash-panel-empty">No OpenCode installation detected on PATH.</div>`;
+    return;
+  }
+
+  host.innerHTML = state.versions.map((v, i) => `
+    <button class="dash-version" data-dash-launch="${esc(v.id)}" style="--vc:${vColor(v.id)}"
+            ${folder ? "" : "disabled"} title="${folder ? `Launch ${esc(v.id)} in ${esc(folder)}` : "Select a folder first"}">
+      <i></i>
+      <span class="dash-version-copy">
+        <span class="dash-version-name">${esc(v.id)}</span>
+        <span class="dash-version-meta">${v.is_default ? "default" : esc(versionLabel(v))}</span>
+      </span>
+      ${i < 9 ? `<kbd class="kbd dash-version-key">Ctrl ${i + 1}</kbd>` : ""}
+    </button>`).join("");
+}
+
+let heroSearchSeq = 0;
+
 async function renderHeroResults(query) {
   const container = $("#search-results");
-  try {
-    state.results = await api.searchFolders(query, 30);
-  } catch (err) {
-    container.innerHTML = `<div class="empty-state">Search failed: ${esc(String(err))}</div>`;
+  const tree = $("#dash-tree");
+  const title = $("#dash-explorer-title");
+  const sub = $("#dash-explorer-sub");
+  const q = String(query ?? "").trim();
+
+  if (!q) {
+    heroSearchSeq++;
+    state.results = [];
+    state.searchSel = -1;
+    if (container) {
+      container.innerHTML = "";
+      container.classList.add("is-hidden");
+    }
+    tree?.classList.remove("is-hidden");
+    if (title) title.textContent = "Workspace explorer";
+    if (sub) sub.textContent = "Folders load on demand · type above for indexed search";
+    renderDashboardExplorer();
     return;
+  }
+
+  tree?.classList.add("is-hidden");
+  container?.classList.remove("is-hidden");
+  if (title) title.textContent = `Search “${q}”`;
+  if (sub) sub.textContent = "Searching indexed file and folder names…";
+
+  const seq = ++heroSearchSeq;
+  try {
+    const hits = await api.searchWorkspace(q, 80);
+    if (seq !== heroSearchSeq) return;
+    state.results = hits;
+  } catch (err) {
+    if (seq !== heroSearchSeq) return;
+    state.results = [];
   }
   state.searchSel = -1;
 
+  if (sub) {
+    sub.textContent = `${state.results.length} match${state.results.length === 1 ? "" : "es"} across indexed workspaces`;
+  }
+
   if (state.results.length === 0) {
-    container.innerHTML = query
-      ? `<div class="empty-state"><strong>No matches for “${esc(query)}”</strong>Pin folders exist regardless of the index — or add the right root under Projects › Indexed roots.</div>`
-      : `<div class="empty-state"><strong>Folder index is warming up</strong>Add or rescan index roots in Projects to fill this list.</div>`;
+    container.innerHTML = `<div class="empty-state dash-search-empty"><strong>No matches for “${esc(q)}”</strong>Only names inside the added workspace roots are indexed. Add a folder or rebuild the index above.</div>`;
     return;
   }
 
-  const pinned = new Set(state.pins.map((p) => p.path.toLowerCase()));
-  container.innerHTML = state.results.map((r, i) => `
-    <div class="result-row" role="option" data-launch-default="${esc(r.path)}" data-index="${i}">
-      <div class="result-icon">${icon(r.kind === "project" ? "project" : "folder", 17)}</div>
-      <div style="min-width:0">
-        <div class="result-name">${esc(r.name)}${r.kind === "project" ? ' <span class="folder-kind project" style="display:inline">project</span>' : ""}</div>
-        <div class="result-path" title="${esc(r.path)}">${esc(truncateMiddle(r.path, 84))}</div>
-      </div>
-      <div class="result-meta">
-        <div class="vchips">${versionChipsHTML(r.path)}</div>
-        <button class="chip-star ${r.pinned || pinned.has(r.path.toLowerCase()) ? "pinned" : ""}" data-pin="${esc(r.path)}" title="Pin / unpin">${icon("star", 14)}</button>
-      </div>
-    </div>`).join("");
-
-  // click row (but not on inner buttons) → launch default
-  $$(".result-row", container).forEach((row) =>
-    row.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
-      const def = defaultVersionId();
-      if (def) launchFolder(row.dataset.launchDefault, def);
-      else toast("No OpenCode installation detected on PATH", "error");
-    })
-  );
+  container.innerHTML = state.results.map((r, i) => {
+    const isDir = r.kind === "dir";
+    return `
+      <div class="result-row" role="option" data-index="${i}">
+        <div class="result-icon">${icon(isDir ? "folder" : r.is_agents ? "fileText" : wsFileIcon(r), 17)}</div>
+        <div style="min-width:0">
+          <div class="result-name">${esc(r.name)} <span class="folder-kind ${isDir ? "project" : "file"}">${isDir ? "folder" : "file"}</span></div>
+          <div class="result-path" title="${esc(r.path)}">${esc(basename(r.root || ""))} · ${esc(truncateMiddle(r.rel, 78))}</div>
+        </div>
+        <div class="result-meta">
+          ${isDir ? `<div class="vchips">${versionChipsHTML(r.path, true)}</div>` : ""}
+          <button class="mini-btn" data-explorer="${esc(r.path)}" title="Reveal in Explorer">${icon("folder", 13)}</button>
+        </div>
+      </div>`;
+  }).join("");
 }
 
 async function launchFolder(path, versionId) {
@@ -630,7 +834,9 @@ async function addScanRoot() {
     state.settings = await api.getSettings();
     toast("Indexing new root…", "info");
     await api.rebuildIndex();
+    await api.rebuildWorkspaceIndex();
     await refreshIndexOnly();
+    resetWorkspaceTree();
     renderSettings();
     toast("Root added and indexed", "ok");
   } catch (err) {
@@ -651,7 +857,9 @@ async function removeRoot(path) {
     await api.updateSettings({ scan_roots: current });
     state.settings = await api.getSettings();
     await api.rebuildIndex();
+    await api.rebuildWorkspaceIndex();
     await refreshIndexOnly();
+    resetWorkspaceTree();
     renderSettings();
     toast("Root removed", "ok");
   } catch (err) {
@@ -691,6 +899,509 @@ function renderProjects() {
   }).catch((err) => {
     host.innerHTML = `<div class="empty-state">Search failed: ${esc(String(err))}</div>`;
   });
+}
+
+/* ═══════════════ workspace page ═══════════════ */
+
+const WS_CODE_EXT = new Set([
+  "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt", "kts", "c", "h",
+  "cpp", "hpp", "cc", "cs", "rb", "php", "swift", "scala", "sh", "ps1", "bat", "cmd",
+  "html", "htm", "css", "scss", "sass", "less", "vue", "svelte", "json", "jsonc",
+  "toml", "yaml", "yml", "xml", "sql", "graphql", "proto", "lua", "dart", "ex", "exs",
+]);
+const WS_IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif", "tiff"]);
+const WS_TEXT_EXT = new Set(["md", "mdx", "txt", "log", "csv", "tsv", "env", "ini", "cfg", "conf", "lock"]);
+
+function wsFileIcon(entry) {
+  const name = (entry?.name ?? entry?.path ?? "").toLowerCase();
+  if (name.endsWith("agents.md") || name.endsWith("readme.md")) return "fileText";
+  const ext = (entry?.ext || name.split(".").pop() || "").toLowerCase();
+  if (WS_IMAGE_EXT.has(ext)) return "fileImage";
+  if (WS_CODE_EXT.has(ext)) return "fileCode";
+  if (WS_TEXT_EXT.has(ext)) return "fileText";
+  return "file";
+}
+
+function wsCompact(n) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n ?? 0);
+}
+
+function wsPathKey(path) {
+  return String(path ?? "").toLowerCase();
+}
+
+function wsDirname(path) {
+  const clean = String(path ?? "").replace(/[\\/]+$/, "");
+  const idx = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+  return idx > 0 ? clean.slice(0, idx) : clean;
+}
+
+function wsIsSelected(path) {
+  return wsPathKey(state.workspace.selected?.path) === wsPathKey(path);
+}
+
+function resetWorkspaceTree() {
+  const ws = state.workspace;
+  ws.loaded.clear();
+  ws.expanded.clear();
+  ws.loading.clear();
+  ws.entries.clear();
+  ws.selected = null;
+  ws.results = [];
+  ws.started = false;
+}
+
+function wireWorkspacePage() {
+  $("#btn-workspace-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
+  $("#btn-workspace-add")?.addEventListener("click", addWorkspaceRoot);
+
+  const input = $("#workspace-search");
+  input?.addEventListener("input", debounce(runWorkspaceSearch, 140));
+
+  $("#workspace-tree")?.addEventListener("click", onWorkspaceTreeClick);
+  $("#workspace-results")?.addEventListener("click", onWorkspaceResultsClick);
+  $("#workspace-detail")?.addEventListener("click", onWorkspaceDetailClick);
+}
+
+async function ensureWorkspaceTree() {
+  const ws = state.workspace;
+  if (ws.started) return;
+  ws.started = true;
+  if (!ws.stats) await loadWorkspaceStats();
+  if ((ws.roots ?? []).some((r) => r.exists) && !ws.stats?.built_at) {
+    try {
+      ws.stats = await api.rebuildWorkspaceIndex();
+      ws.roots = ws.stats.roots ?? [];
+    } catch (err) {
+      toast(String(err?.message ?? err), "error");
+    }
+  }
+  await loadWorkspaceRootLevels();
+  if (!ws.selected) {
+    const first = (ws.roots ?? []).find((r) => r.exists);
+    if (first) {
+      ws.selected = { path: first.path, name: first.name, kind: "dir", size: 0, modified: 0, is_agents: false };
+    }
+  }
+}
+
+async function ensureWorkspacePage() {
+  await ensureWorkspaceTree();
+  renderWorkspacePage();
+  renderWorkspaceResults();
+}
+
+async function loadWorkspaceStats() {
+  try {
+    const stats = await api.workspaceStats();
+    state.workspace.stats = stats;
+    state.workspace.roots = stats.roots ?? [];
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+async function loadWorkspaceRootLevels() {
+  const ws = state.workspace;
+  const roots = (ws.roots ?? []).filter((r) => r.exists);
+  await Promise.all(roots.map(async (root) => {
+    ws.expanded.add(root.path);
+    await loadWorkspaceDir(root.path, { render: false });
+  }));
+}
+
+function renderWorkspacePage() {
+  const ws = state.workspace;
+  const stats = ws.stats;
+
+  const count = $("#workspace-root-count");
+  if (count) count.textContent = String(ws.roots.length);
+  const badge = $("#badge-workspace");
+  if (badge) badge.textContent = stats?.total ? wsCompact(stats.total) : "–";
+
+  const chip = $("#workspace-index-chip");
+  if (chip) {
+    chip.textContent = stats?.built_at ? "indexed" : "not indexed";
+    chip.classList.toggle("chip-ok", Boolean(stats?.built_at && !stats?.truncated));
+    chip.classList.toggle("chip-warn", Boolean(stats?.truncated));
+  }
+
+  const meta = $("#workspace-index-meta");
+  if (meta) {
+    meta.textContent = stats
+      ? `${(stats.files ?? 0).toLocaleString()} files · ${(stats.folders ?? 0).toLocaleString()} folders · indexed ${stats.built_at ? timeAgo(stats.built_at) : "never"}${stats.truncated ? " · capped" : ""}`
+      : "–";
+  }
+
+  renderWorkspaceTrees();
+  renderWorkspaceDetail();
+  renderDashboardExplorer();
+}
+
+function workspaceTreeHTML() {
+  const ws = state.workspace;
+  if (ws.roots.length === 0) {
+    return `
+      <div class="empty-state ws-empty">
+        <strong>No workspaces yet</strong>
+        Add a folder to the index and it appears here as a normal file tree. Search covers every file and folder inside it.
+      </div>`;
+  }
+  return ws.roots.map((root) => wsRootHTML(root)).join("");
+}
+
+function renderWorkspaceTrees() {
+  const html = workspaceTreeHTML();
+  for (const id of ["#workspace-tree", "#dash-tree"]) {
+    const host = $(id);
+    if (host) host.innerHTML = html;
+  }
+}
+
+function wsRootHTML(root) {
+  const ws = state.workspace;
+  const open = ws.expanded.has(root.path);
+  const selected = wsIsSelected(root.path) ? " is-selected" : "";
+  const entries = ws.loaded.get(root.path);
+  return `
+    <div class="ws-node ws-root-node">
+      <button class="ws-row ws-root-row${selected}" data-ws-dir="${esc(root.path)}" data-depth="0" title="${esc(root.path)}">
+        <span class="ws-chevron${open ? " open" : ""}">${icon("chevron", 12)}</span>
+        <span class="ws-icon">${icon(open ? "folderOpen" : "folder", 15)}</span>
+        <span class="ws-name">${esc(root.name)}</span>
+        ${root.exists ? "" : `<span class="ws-tag ws-tag-missing">missing</span>`}
+        <span class="ws-count">${entries ? entries.length : ""}</span>
+      </button>
+      <div class="ws-children">${open ? wsChildrenHTML(root.path, entries, 1) : ""}</div>
+    </div>`;
+}
+
+function wsChildrenHTML(dir, entries, depth) {
+  const ws = state.workspace;
+  if (ws.loading.has(dir)) {
+    return `<div class="ws-loading" style="--depth:${depth}">Loading…</div>`;
+  }
+  if (!entries) return "";
+  if (!entries.length) {
+    return `<div class="ws-empty-dir" style="--depth:${depth}">empty folder</div>`;
+  }
+  return entries.map((entry) => wsEntryHTML(entry, depth)).join("");
+}
+
+function wsEntryHTML(entry, depth) {
+  const ws = state.workspace;
+  const pad = `--depth:${depth}`;
+  if (entry.kind === "dir") {
+    const open = ws.expanded.has(entry.path);
+    const selected = wsIsSelected(entry.path) ? " is-selected" : "";
+    const children = ws.loaded.get(entry.path);
+    return `
+      <div class="ws-node">
+        <button class="ws-row${selected}" data-ws-dir="${esc(entry.path)}" data-depth="${depth}" style="${pad}" title="${esc(entry.path)}">
+          <span class="ws-chevron${open ? " open" : ""}">${icon("chevron", 12)}</span>
+          <span class="ws-icon">${icon(open ? "folderOpen" : "folder", 14)}</span>
+          <span class="ws-name">${esc(entry.name)}</span>
+        </button>
+        <div class="ws-children">${open ? wsChildrenHTML(entry.path, children, depth + 1) : ""}</div>
+      </div>`;
+  }
+  const selected = wsIsSelected(entry.path) ? " is-selected" : "";
+  return `
+    <button class="ws-row ws-file-row${selected}${entry.is_agents ? " ws-agents-file" : ""}" data-ws-file="${esc(entry.path)}" data-depth="${depth}" style="${pad}" title="${esc(entry.path)}">
+      <span class="ws-chevron ws-chevron-empty"></span>
+      <span class="ws-icon">${icon(entry.is_agents ? "fileText" : wsFileIcon(entry), 14)}</span>
+      <span class="ws-name">${esc(entry.name)}</span>
+      ${entry.is_agents ? `<span class="ws-tag ws-tag-agents">edit</span>` : ""}
+    </button>`;
+}
+
+async function loadWorkspaceDir(path, { render = true } = {}) {
+  const ws = state.workspace;
+  if (ws.loaded.has(path) || ws.loading.has(path)) return;
+  ws.loading.add(path);
+  if (render) renderWorkspacePage();
+  try {
+    const entries = await api.listWorkspaceDir(path);
+    ws.loaded.set(path, entries);
+    for (const entry of entries) ws.entries.set(wsPathKey(entry.path), entry);
+  } catch (err) {
+    ws.loaded.set(path, []);
+    toast(String(err?.message ?? err), "error");
+  } finally {
+    ws.loading.delete(path);
+    if (render) renderWorkspacePage();
+  }
+}
+
+async function toggleWorkspaceDir(path) {
+  const ws = state.workspace;
+  ws.selected = ws.entries.get(wsPathKey(path)) ?? { path, name: basename(path), kind: "dir" };
+  if (ws.expanded.has(path)) {
+    ws.expanded.delete(path);
+    renderWorkspacePage();
+    return;
+  }
+  ws.expanded.add(path);
+  renderWorkspacePage();
+  await loadWorkspaceDir(path);
+}
+
+function selectWorkspaceEntry(path, kind, extra = {}) {
+  const ws = state.workspace;
+  const entry = ws.entries.get(wsPathKey(path));
+  ws.selected = entry ?? {
+    path,
+    name: basename(path),
+    kind,
+    size: extra.size ?? 0,
+    modified: extra.modified ?? 0,
+    is_agents: Boolean(extra.is_agents),
+  };
+  renderWorkspaceTreeAndDetail();
+}
+
+function renderWorkspaceTreeAndDetail() {
+  // Re-render only the selection highlight and the detail card.
+  const host = $("#workspace-tree");
+  if (host) {
+    $$(".ws-row.is-selected", host).forEach((el) => el.classList.remove("is-selected"));
+    const target = [...host.querySelectorAll("[data-ws-dir],[data-ws-file]")]
+      .find((el) => wsPathKey(el.dataset.wsDir ?? el.dataset.wsFile) === wsPathKey(state.workspace.selected?.path));
+    target?.classList.add("is-selected");
+  }
+  renderWorkspaceDetail();
+}
+
+function onWorkspaceTreeClick(e) {
+  const dir = e.target.closest("[data-ws-dir]");
+  if (dir) {
+    toggleWorkspaceDir(dir.dataset.wsDir);
+    return;
+  }
+  const file = e.target.closest("[data-ws-file]");
+  if (file) {
+    selectWorkspaceEntry(file.dataset.wsFile, "file");
+  }
+}
+
+function renderWorkspaceDetail() {
+  const host = $("#workspace-detail");
+  if (!host) return;
+  const sel = state.workspace.selected;
+  if (!sel) {
+    host.innerHTML = `
+      <div class="ws-detail-empty">
+        <span class="ws-detail-hint">Select a file or folder to see actions. AGENTS.md files open straight in the editor.</span>
+      </div>`;
+    return;
+  }
+
+  const isDir = sel.kind === "dir";
+  const isAgents = Boolean(sel.is_agents) || /(^|[\\/])agents\.md$/i.test(sel.path);
+  const metaBits = [];
+  if (!isDir) {
+    if (sel.size) metaBits.push(agentsSizeLabel(sel.size));
+    if (sel.modified) metaBits.push(`updated ${timeAgo(sel.modified)}`);
+  }
+
+  host.innerHTML = `
+    <div class="ws-detail-head">
+      <span class="ws-detail-icon">${icon(isDir ? "folderOpen" : isAgents ? "fileText" : wsFileIcon(sel), 18)}</span>
+      <div class="ws-detail-copy">
+        <div class="ws-detail-name">${esc(sel.name)}</div>
+        <div class="ws-detail-path" title="${esc(sel.path)}">${esc(truncateMiddle(sel.path, 96))}</div>
+        <div class="ws-detail-meta">${isDir ? "folder" : metaBits.join(" · ") || "file"}</div>
+      </div>
+    </div>
+    <div class="ws-detail-actions">
+      ${isDir || isAgents
+        ? `<button class="btn btn-primary btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("edit", 13)} ${isAgents ? "Edit AGENTS.md" : "Edit AGENTS.md here"}</button>`
+        : `<button class="btn btn-primary btn-sm" data-ws-open="${esc(sel.path)}">${icon("external", 13)} Open file</button>`}
+      <button class="btn btn-ghost btn-sm" data-ws-open="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("folder", 13)} Reveal</button>
+      <button class="btn btn-ghost btn-sm" data-ws-copy="${esc(sel.path)}">${icon("copy", 12)} Copy path</button>
+    </div>
+    ${state.versions.length
+      ? `<div class="ws-detail-launch"><span class="ws-detail-launch-label">Launch in</span><div class="vchips">${versionChipsHTML(isDir ? sel.path : wsDirname(sel.path))}</div></div>`
+      : ""}`;
+}
+
+function onWorkspaceDetailClick(e) {
+  const agents = e.target.closest("[data-ws-agents]");
+  if (agents) {
+    openWorkspaceAgents(agents.dataset.wsAgents);
+    return;
+  }
+  const open = e.target.closest("[data-ws-open]");
+  if (open) {
+    api.openPath(open.dataset.wsOpen).catch((err) => toast(String(err?.message ?? err), "error"));
+    return;
+  }
+  const copy = e.target.closest("[data-ws-copy]");
+  if (copy) {
+    copyText(copy.dataset.wsCopy).then((ok) =>
+      toast(ok ? "Path copied" : "Copy failed", ok ? "ok" : "error"));
+  }
+}
+
+async function openWorkspaceAgents(folder) {
+  try {
+    const path = await api.workspaceAgentsPath(folder);
+    const entries = await api.listWorkspaceDir(folder);
+    const exists = entries.some((entry) => entry.is_agents);
+    openAgentsEditor(path, "project", exists, () => refreshWorkspaceFolder(folder));
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
+}
+
+async function refreshWorkspaceFolder(folder) {
+  const ws = state.workspace;
+  ws.loaded.delete(folder);
+  if (ws.expanded.has(folder)) await loadWorkspaceDir(folder);
+  ws.selected = ws.entries.get(wsPathKey(folder)) ?? ws.selected;
+  renderWorkspacePage();
+}
+
+function renderWorkspaceResults() {
+  const host = $("#workspace-results");
+  if (!host) return;
+  const query = ($("#workspace-search")?.value ?? "").trim();
+  const ws = state.workspace;
+
+  if (!query) {
+    const stats = ws.stats;
+    host.innerHTML = `
+      <div class="empty-state ws-search-empty">
+        <strong>Search across ${ws.roots.length} workspace${ws.roots.length === 1 ? "" : "s"}</strong>
+        Indexed names of files and folders${stats?.built_at ? ` · ${(stats.total ?? 0).toLocaleString()} entries` : ""}. Try “agents”, “package.json” or a folder name.
+      </div>`;
+    return;
+  }
+
+  if (!ws.results.length) {
+    host.innerHTML = `<div class="empty-state ws-search-empty"><strong>No matches</strong>Nothing indexed matches “${esc(query)}”.</div>`;
+    return;
+  }
+
+  host.innerHTML = ws.results.map((hit, i) => {
+    const rootName = basename(hit.root || "");
+    return `
+      <button class="ws-result${wsIsSelected(hit.path) ? " is-selected" : ""}" data-ws-hit="${i}">
+        <span class="ws-result-icon">${icon(hit.kind === "dir" ? "folder" : hit.is_agents ? "fileText" : wsFileIcon(hit), 15)}</span>
+        <span class="ws-result-copy">
+          <span class="ws-result-name">${esc(hit.name)}${hit.is_agents ? `<span class="ws-tag ws-tag-agents">AGENTS</span>` : ""}</span>
+          <span class="ws-result-path" title="${esc(hit.path)}">${esc(rootName)}${hit.rel ? ` · ${esc(truncateMiddle(hit.rel, 68))}` : ""}</span>
+        </span>
+        <span class="ws-result-kind">${hit.kind === "dir" ? "folder" : "file"}</span>
+      </button>`;
+  }).join("");
+}
+
+function onWorkspaceResultsClick(e) {
+  const btn = e.target.closest("[data-ws-hit]");
+  if (!btn) return;
+  const hit = state.workspace.results[Number(btn.dataset.wsHit)];
+  if (!hit) return;
+  state.workspace.selected = {
+    path: hit.path,
+    name: hit.name,
+    kind: hit.kind,
+    size: 0,
+    modified: 0,
+    is_agents: hit.is_agents,
+  };
+  renderWorkspaceDetail();
+  $$(".ws-result.is-selected").forEach((el) => el.classList.remove("is-selected"));
+  btn.classList.add("is-selected");
+}
+
+let wsSearchSeq = 0;
+
+async function runWorkspaceSearch() {
+  const query = ($("#workspace-search")?.value ?? "").trim();
+  if (!query) {
+    wsSearchSeq++;
+    state.workspace.results = [];
+    renderWorkspaceResults();
+    return;
+  }
+  const seq = ++wsSearchSeq;
+  try {
+    const hits = await api.searchWorkspace(query, 80);
+    if (seq !== wsSearchSeq) return;
+    state.workspace.results = hits;
+  } catch (err) {
+    if (seq !== wsSearchSeq) return;
+    state.workspace.results = [];
+    toast(String(err?.message ?? err), "error");
+  }
+  renderWorkspaceResults();
+}
+
+async function rebuildWorkspaceIndex(notify) {
+  const ws = state.workspace;
+  if (ws.building) return;
+  ws.building = true;
+  const btn = $("#btn-workspace-rebuild");
+  btn?.classList.add("spinning");
+  if (notify) toast("Rebuilding workspace index…", "info");
+  try {
+    const stats = await api.rebuildWorkspaceIndex();
+    ws.stats = stats;
+    ws.roots = stats.roots ?? [];
+    resetWorkspaceTree();
+    ws.stats = stats;
+    ws.roots = stats.roots ?? [];
+    ws.started = true;
+    await loadWorkspaceRootLevels();
+    const firstRoot = (ws.roots ?? []).find((r) => r.exists);
+    if (firstRoot) {
+      ws.selected = { path: firstRoot.path, name: firstRoot.name, kind: "dir", size: 0, modified: 0, is_agents: false };
+    }
+    renderWorkspacePage();
+    renderWorkspaceResults();
+    renderBadges();
+    if (notify) toast(`Workspace index ready — ${(stats.total ?? 0).toLocaleString()} entries`, "ok");
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  } finally {
+    ws.building = false;
+    btn?.classList.remove("spinning");
+  }
+}
+
+async function addWorkspaceRoot() {
+  const picked = await pickFolder("Add a workspace folder to the tree and index");
+  if (!picked) return;
+  const current = effectiveRoots();
+  if (current.some((p) => p.toLowerCase() === picked.toLowerCase())) {
+    toast("That folder is already a workspace", "info");
+    return;
+  }
+  try {
+    await api.updateSettings({ scan_roots: [...current, picked] });
+    state.settings = await api.getSettings();
+    toast("Indexing new workspace…", "info");
+    await api.rebuildIndex();
+    const stats = await api.rebuildWorkspaceIndex();
+    await refreshIndexOnly();
+    resetWorkspaceTree();
+    state.workspace.stats = stats;
+    state.workspace.roots = stats.roots ?? [];
+    state.workspace.started = true;
+    state.workspace.selected = { path: picked, name: basename(picked), kind: "dir", size: 0, modified: 0, is_agents: false };
+    await loadWorkspaceRootLevels();
+    renderWorkspacePage();
+    renderProjects();
+    renderSettings();
+    renderBadges();
+    toast(`Workspace added: ${basename(picked)}`, "ok");
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  }
 }
 
 /* ═══════════════ versions page ═══════════════ */
@@ -1145,7 +1856,7 @@ function renderAgents() {
     btn.addEventListener("click", () => forgetAgentsProject(btn.dataset.agentsForget)));
 }
 
-function openAgentsEditor(path, scope, exists) {
+function openAgentsEditor(path, scope, exists, onSaved) {
   const template = scope === "global" ? AGENTS_GLOBAL_TEMPLATE : AGENTS_PROJECT_TEMPLATE;
   const load = exists ? api.readAgents(path) : Promise.resolve("");
   load.then((text) => {
@@ -1169,6 +1880,7 @@ function openAgentsEditor(path, scope, exists) {
             const backup = await api.saveAgents(path, area.value);
             await refreshAgents();
             await refreshHealth();
+            if (onSaved) await onSaved();
             toast(backup ? `Saved with backup ${basename(backup)}` : "AGENTS.md created", "ok");
           },
         },
@@ -2044,6 +2756,7 @@ function paletteActions() {
   return [
     { kind: "action", title: "Go to Dashboard", desc: "Folder search, pinned projects and recents", icon: "grid", group: "Navigate", run: () => goto("dashboard") },
     { kind: "action", title: "Go to Projects", desc: "Browse the folder index, pins and index roots", icon: "folder", group: "Navigate", run: () => goto("projects") },
+    { kind: "action", title: "Go to Workspace", desc: "File tree and indexed file search over your workspaces", icon: "folderOpen", group: "Navigate", run: () => goto("workspace") },
     { kind: "action", title: "Go to Installations", desc: "Detected OpenCode versions, binaries and configs", icon: "layers", group: "Navigate", run: () => goto("versions") },
     { kind: "action", title: "Go to AGENTS.md", desc: "Global rules and project instruction files", icon: "file", group: "Navigate", run: () => goto("agents") },
     { kind: "action", title: "Go to Health", desc: "Audit configs, skill links and the folder index", icon: "activity", group: "Navigate", run: () => goto("health") },
@@ -2051,6 +2764,8 @@ function paletteActions() {
     { kind: "action", title: "Go to Skills", desc: "Local and shared skills per installation", icon: "star", group: "Navigate", run: () => goto("skills") },
     { kind: "action", title: "Go to Settings", desc: "Theme, terminal, indexing and backups", icon: "gear", group: "Navigate", run: () => goto("settings") },
     { kind: "action", title: "Rescan folders & installations", desc: "Rebuild the folder index and re-detect PATH shims", icon: "refresh", group: "Actions", run: () => $("#btn-rescan-top")?.click() },
+    { kind: "action", title: "Rebuild workspace file index", desc: "Re-index file and folder names for Workspace search", icon: "refresh", group: "Actions", run: () => rebuildWorkspaceIndex(true) },
+    { kind: "action", title: "Add workspace folder", desc: "Add an index root and show it in the file tree", icon: "plus", group: "Actions", run: () => { goto("workspace"); return addWorkspaceRoot(); } },
     { kind: "action", title: "Back up all configs", desc: "Timestamped copy of every opencode.json", icon: "shield", group: "Actions", run: () => backupNow() },
     { kind: "action", title: "Run health checks", desc: "Refresh the diagnostics on the Health page", icon: "activity", group: "Actions", run: () => { goto("health"); return refreshHealth(); } },
     { kind: "action", title: "New global AGENTS.md", desc: "Create shared rules for an installation", icon: "file", group: "Actions", run: () => { goto("agents"); return newGlobalAgents(); } },
@@ -2251,7 +2966,7 @@ function showShortcuts() {
         ${row(["Ctrl", "P"], "Open the folder palette")}
         ${row(["Enter"], "Launch the selected folder in the default installation")}
         ${row(["Ctrl", "1…9"], "Launch the selected folder in installation 1…9")}
-        ${row(["Alt", "1…8"], "Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings")}
+        ${row(["Alt", "1…9"], "Jump to Dashboard, Projects, Workspace, Installations, AGENTS, Health, MCP, Skills, Settings")}
         ${row(["↑", "↓"], "Move through search results or palette items")}
         ${row(["/"], "Focus the folder search from anywhere")}
         ${row(["?"], "Show this shortcut sheet")}
