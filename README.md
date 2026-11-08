@@ -30,7 +30,10 @@ OpenCode Control Centre solves that:
   index roots, MCP drift, AGENTS.md size and backups.
 - **AGENTS.md management** — create and edit global instruction files per
   installation and project-level files for any folder, with templates and
-  automatic backups.
+  automatic backups. Files also open directly from the Workspace tree.
+- **Workspace tree and indexed file search** — a normal hierarchical tree limited
+  to the folders added to the index, plus fast name search across every indexed
+  file and folder.
 - **Zero hardcoded installs** — installations are discovered by scanning `PATH`
   for `opencode*` shims and reading the shim to learn its isolated config home.
 
@@ -38,8 +41,9 @@ OpenCode Control Centre solves that:
 
 | Area | What you get |
 | --- | --- |
-| **Dashboard** | Fuzzy folder search, pinned projects, recent sessions, live stats and a keyboard hint |
+| **Dashboard** | File-explorer folder tree over the workspace roots, fast indexed file/folder search, a launch panel for every detected installation, pinned projects, recent sessions and live stats |
 | **Projects** | Indexed folder browser, pin/unpin, per-installation launch chips, copy path, desktop shortcut generation, index-root management |
+| **Workspace** | Lazy hierarchical file tree over the added workspace roots, indexed fuzzy search across file and folder names, in-tree AGENTS.md editing, reveal/copy actions |
 | **Installations** | Auto-detected cards with version, binary, config health, MCP/skill usage, per-installation launch arguments, raw JSON editor and default selection |
 | **AGENTS.md** | Global instruction files per installation and project-level files for any folder; create, edit, template, delete (recoverable) and browse automatic backups |
 | **Health** | Config validity, shared config homes, missing shared skill folders, local skills without `SKILL.md`, missing roots, stale index, MCP drift, AGENTS.md size and backup usage — each finding has a direct action, and the report can be copied |
@@ -98,7 +102,7 @@ The portable packaging script is also available:
 | `Ctrl+Shift+P` | Command palette |
 | `Enter` | Launch the selected folder in the default installation |
 | `Ctrl+1…9` | Launch the selected folder in installation 1…9 |
-| `Alt+1…8` | Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings |
+| `Alt+1…9` | Jump to Dashboard, Projects, Workspace, Installations, AGENTS, Health, MCP, Skills, Settings |
 | `↑` / `↓` | Move through results or palette items |
 | `?` | Keyboard shortcut sheet |
 | `Esc` | Close a dialog or the palette |
@@ -126,6 +130,7 @@ accounts.
 | App data | `%APPDATA%\opencode-control-centre\` |
 | Settings, pins, recents, launch args | `store.json` |
 | Folder index cache | `index.json` |
+| Workspace file index cache | `workspace-index.json` |
 | Config backups | `backups\<installation>\opencode-<timestamp>.json` |
 | AGENTS.md backups | `agents-backups\` |
 | Recoverable removals | `recycle\` |
@@ -150,6 +155,7 @@ src-tauri/src/
   configf.rs          config mutations, MCP/skills, backups
   agents.rs           global and project AGENTS.md management
   indexf.rs           folder index and fuzzy search
+  workspace.rs        workspace tree and file/folder name index
   health.rs           diagnostics engine
   launch.rs           OpenCode and terminal launching
   store.rs            local store and settings

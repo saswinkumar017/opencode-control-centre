@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-08
+
+### Added
+
+- **Dashboard workspace explorer**: the flat project-result list is replaced by
+  a real file-explorer layout with a lazy folder tree on the left and a launch
+  panel on the right. Selecting a folder enables one-click launch buttons for
+  every detected installation, with `Ctrl+1…9` shortcuts and reveal/copy
+  actions.
+- **Workspace page** with a normal hierarchical file tree over the folders added
+  to the index. Directories load lazily, folders sort before files, and the
+  backend rejects any path that canonicalises outside a configured workspace
+  root.
+- **Indexed workspace search** across file and folder names inside those roots.
+  The persisted index (`workspace-index.json`) stores names and metadata only,
+  skips junk/hidden directories, and caps entries so large drives stay fast.
+- **In-tree AGENTS.md editing**: selecting a folder (or an `AGENTS.md` file)
+  opens the existing editor, with the same backup-before-save behaviour.
+- Workspace navigation entry, badge, command-palette actions and `Alt+3`
+  shortcut; the other page shortcuts shift accordingly.
+- Unit tests for tree containment, folder listing order, index scanning, search
+  ranking, AGENTS.md path resolution and stats (37 tests total).
+
+### Changed
+
+- Adding or removing an index root now rebuilds both the folder index and the
+  workspace file index.
+
 ## [1.1.0] - 2026-11-08
 
 ### Added

@@ -19,6 +19,7 @@ webview loads `src/index.html` directly.
 │  configf.rs     config read/write, MCP matrix, skills, backups           │
 │  agents.rs      global and project AGENTS.md management                  │
 │  indexf.rs      folder index, fuzzy search, pins                         │
+│  workspace.rs   scoped file tree and file/folder name index              │
 │  health.rs      pure diagnostics analysis                                │
 │  launch.rs      launch OpenCode / terminal / shortcuts                   │
 │  store.rs       store.json: settings, pins, recents, aliases, args       │
@@ -76,10 +77,34 @@ upgrade. `StoreData::default()` is the schema baseline.
 - **No network.** The application makes no HTTP requests and the CSP only allows
   bundled resources.
 - **Bounded scans.** The folder indexer skips junk directories, stops at depth 4
-  and caps entries at 60,000 to stay fast on large drives.
+  and caps entries at 60,000 to stay fast on large drives. The workspace index
+  goes deeper (8) but caps at 120,000 entries and stores no file contents.
+- **Scoped filesystem access.** `workspace::list_dir` and
+  `workspace::agents_path` canonicalise the requested path and reject anything
+  outside the effective index roots, so the tree cannot browse the rest of the
+  disk.
 - **Input limits.** Launch arguments are trimmed and limited to 2,000
   characters; config previews refuse files above 4 MB; AGENTS.md writes refuse
   content above 2 MB.
+
+## Workspace module
+
+`workspace.rs` powers the Workspace page and deliberately has two different read
+paths:
+
+- **Tree browsing** is live and lazy. `list_dir(path)` canonicalises the
+  directory, proves it sits under an effective root, then reads one level and
+  returns folders before files. Nothing is cached in the backend; the frontend
+  keeps expanded directories in memory.
+- **Search** is served from a persisted name index (`workspace-index.json`).
+  `scan(roots)` walks each root to depth 8, skipping hidden entries and the same
+  junk directories as `indexf`, collecting names, kinds, sizes and mtimes only.
+  It is capped at 120,000 entries and reports `truncated` when the cap is hit.
+- `agents_path(folder)` resolves `<folder>/AGENTS.md` through the same
+  containment check, then the frontend reuses `agents::read`/`agents::save`.
+- Both `list_dir` and `agents_path` compare canonical paths with roots using
+  separator-normalised, case-insensitive matching, which is correct for Windows
+  paths regardless of how the user typed the root.
 
 ## AGENTS.md module
 

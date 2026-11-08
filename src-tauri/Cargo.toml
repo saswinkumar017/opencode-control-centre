@@ -1,6 +1,6 @@
 [package]
 name = "opencode-control-centre"
-version = "1.1.0"
+version = "1.2.0"
 description = "A fast, lightweight Tauri desktop control panel for every OpenCode installation"
 authors = ["Aswin Kumar S"]
 edition = "2021"
