@@ -6,7 +6,7 @@ $exe  = Join-Path $rel 'opencode-control-centre.exe'
 if (-not (Test-Path $exe)) { throw "Release exe not found at $exe - run cargo build --release first." }
 
 $conf = Get-Content (Join-Path $root 'src-tauri\tauri.conf.json') -Raw
-if ($conf -match '"version"\s*:\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.0.0' }
+if ($conf -match '"version"\s*:\s*"([^"]+)"') { $ver = $Matches[1] } else { $ver = '1.1.0' }
 
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
