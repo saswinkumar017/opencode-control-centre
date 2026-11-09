@@ -16,6 +16,8 @@ const ICONS = {
   fileImage: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-8 8"/>',
   project: '<path d="M3 8.2A2.2 2.2 0 0 1 5.2 6h4.1l2 2.3h7.5A2.2 2.2 0 0 1 21 10.5v6.3a2.2 2.2 0 0 1-2.2 2.2H5.2A2.2 2.2 0 0 1 3 16.8Z"/><path d="M8.5 14.5h7"/>',
   star: '<path d="M12 2.7 14.8 9.3l7.2.6-5.5 4.8 1.7 7-6.2-3.7-6.2 3.7 1.7-7L4 9.9l7.2-.6L12 2.7Z"/>',
+  starFilled: '<path fill="currentColor" stroke="none" d="M12 2.8 14.9 9.2l7 .7-5.3 4.6 1.6 6.8-6.2-3.5-6.2 3.5 1.6-6.8L4.1 9.9l7-.7L12 2.8Z"/>',
+  home: '<path d="M3.2 10.6 12 3l8.8 7.6"/><path d="M5.2 9.6V20a1 1 0 0 0 1 1h11.6a1 1 0 0 0 1-1V9.6"/><path d="M9.5 21v-5.8h5V21"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
   check: '<path d="M4.5 12.5 10 18 19.5 6.5"/>',
   checkCircle: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.2 11.3 15 15.6 9.4"/>',

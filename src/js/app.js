@@ -65,7 +65,13 @@ async function init() {
   wireAgentsPage();
   wireGlobalKeys();
 
+  // Off means removed completely: delete any disabled MCP entries left over
+  // from older builds instead of keeping disabled flags in the configs.
+  const cleaned = await api.removeDisabledMcps().catch(() => 0);
   await refreshAll();
+  if (cleaned > 0) {
+    toast(`Removed disabled MCP entries from ${cleaned} config${cleaned === 1 ? "" : "s"}`, "ok");
+  }
   onAppEvent("index-rebuilt", async () => {
     await refreshIndexOnly();
     await refreshHealth();
@@ -1432,43 +1438,58 @@ function renderVersionCards() {
   grid.innerHTML = state.versions.map((v) => {
     const pct = v.mcp_total > 0 ? Math.round((v.mcp_enabled / v.mcp_total) * 100) : 0;
     const skillPct = Math.min(100, (v.skills_local + v.skills_shared) * 2);
+    const ver = /^v/i.test(v.version) ? v.version : `v${v.version}`;
     const status = v.config_error
       ? `<span class="dot dot-err"></span> config unreadable`
       : v.has_config
-        ? `<span class="dot dot-ok"></span> v${esc(v.version)} · config healthy`
-        : `<span class="dot dot-warn"></span> v${esc(v.version)} · no config yet`;
+        ? `<span class="dot dot-ok"></span> ${esc(ver)} · config healthy`
+        : `<span class="dot dot-warn"></span> ${esc(ver)} · no config yet`;
+    const initials = (v.id.replace(/^opencode[-_.]?/i, "").slice(0, 3) || "oc").toUpperCase();
     return `
     <article class="version-card ${v.is_default ? "is-default" : ""}" style="--vc:${vColor(v.id)}">
       <div class="vc-head">
-        <div class="vc-avatar">${icon("terminal", 22)}</div>
-        <div style="min-width:0">
+        <div class="vc-avatar" aria-hidden="true"><span>${esc(initials)}</span></div>
+        <div class="vc-main">
           <div class="vc-name">
-            <span title="${esc(v.id)}">${esc(v.name)}</span>
-            <button class="vc-name-edit" data-rename="${esc(v.id)}" title="Rename display name">${icon("edit", 12)}</button>
+            <span class="vc-name-text" title="${esc(v.id)}">${esc(v.name)}</span>
+            <button class="vc-name-edit" data-rename="${esc(v.id)}" title="Rename display name" aria-label="Rename ${esc(v.id)}">${icon("edit", 12)}</button>
           </div>
           <div class="vc-status">${status}</div>
         </div>
-        <button class="vc-default-btn" data-set-default="${esc(v.id)}" title="${v.is_default ? "Release default" : "Set as default"}">${icon("star", 12)}${v.is_default ? "Default" : "Set default"}</button>
+        <button class="vc-default-btn ${v.is_default ? "is-default" : ""}" data-set-default="${esc(v.id)}" title="${v.is_default ? "Release default" : "Set as default"}" aria-pressed="${v.is_default}">${icon(v.is_default ? "starFilled" : "star", 12)}<span>${v.is_default ? "Default" : "Set default"}</span></button>
       </div>
 
       <div class="vc-meta">
-        <div class="vc-meta-row"><span class="vc-meta-label">Binary</span><span class="vc-meta-value" title="${esc(v.binary)}">${esc(v.binary)}</span>
-          <button class="mini-link" data-copy="${esc(v.binary)}" title="Copy path">copy</button></div>
-        <div class="vc-meta-row"><span class="vc-meta-label">Config</span><span class="vc-meta-value" title="${esc(v.config_file)}">${esc(v.config_file)}</span>
-          <button class="mini-link" data-open-config-file="${esc(v.id)}" title="Open config file">open</button></div>
-        <div class="vc-meta-row"><span class="vc-meta-label">Shim home</span><span class="vc-meta-value">${v.wrapper ? "isolated (shim sets env)" : "system default"}</span><span></span></div>
-        <div class="vc-meta-row"><span class="vc-meta-label">Launch args</span><span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "— none —"}</span>
-          <button class="mini-link" data-edit-args="${esc(v.id)}" title="Set default CLI arguments for this installation">edit</button></div>
+        <div class="vc-meta-row">
+          <span class="vc-meta-label">${icon("terminal", 12)} Binary</span>
+          <span class="vc-meta-value" title="${esc(v.binary)}">${esc(v.binary)}</span>
+          <button class="mini-link" data-copy="${esc(v.binary)}" title="Copy path">${icon("copy", 12)}<span>copy</span></button>
+        </div>
+        <div class="vc-meta-row">
+          <span class="vc-meta-label">${icon("fileCode", 12)} Config</span>
+          <span class="vc-meta-value" title="${esc(v.config_file)}">${esc(v.config_file)}</span>
+          <button class="mini-link" data-open-config-file="${esc(v.id)}" title="Open config file">${icon("external", 12)}<span>open</span></button>
+        </div>
+        <div class="vc-meta-row">
+          <span class="vc-meta-label">${icon("home", 12)} Shim</span>
+          <span class="vc-meta-value">${v.wrapper ? "isolated (shim sets env)" : "system default"}</span>
+          <span class="vc-meta-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="vc-meta-row">
+          <span class="vc-meta-label">${icon("zap", 12)} Args</span>
+          <span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "— none —"}</span>
+          <button class="mini-link" data-edit-args="${esc(v.id)}" title="Set default CLI arguments for this installation">${icon("edit", 12)}<span>edit</span></button>
+        </div>
       </div>
 
       <div class="vc-bars">
         <div class="vc-bar-row">
-          <span class="vc-meta-label">MCP active</span>
+          <span class="vc-bar-label">${icon("server", 12)} MCP active</span>
           <div class="vc-bar"><div class="vc-bar-fill" style="width:${pct}%"></div></div>
           <span class="vc-bar-value">${v.mcp_enabled}/${v.mcp_total} on</span>
         </div>
         <div class="vc-bar-row">
-          <span class="vc-meta-label">Skills</span>
+          <span class="vc-bar-label">${icon("package", 12)} Skills</span>
           <div class="vc-bar"><div class="vc-bar-fill" style="width:${skillPct}%"></div></div>
           <span class="vc-bar-value">${v.skills_local} local · ${v.skills_shared} shared</span>
         </div>
@@ -1974,7 +1995,7 @@ function mcpCellHTML(row, versionId) {
     return `<button class="missing-btn" data-mcp-install="${esc(row.name)}" data-version="${esc(versionId)}" title="Install '${esc(row.name)}' into ${esc(versionId)} from another installation">${icon("plus", 11)} add</button>`;
   }
   const checked = cell.state === "enabled";
-  return `<button class="switch" role="switch" aria-checked="${checked}" data-mcp-toggle="${esc(row.name)}" data-version="${esc(versionId)}" title="${checked ? "Enabled" : "Disabled"} — click to toggle"><span class="knob"></span></button>`;
+  return `<button class="switch" role="switch" aria-checked="${checked}" data-mcp-toggle="${esc(row.name)}" data-version="${esc(versionId)}" title="${checked ? "Enabled - click to remove completely" : "Disabled - click to enable"}"><span class="knob"></span></button>`;
 }
 
 function renderMcpMatrix() {
@@ -2035,7 +2056,8 @@ function wireMcpMatrixActions(table) {
         const mcps = await api.listMcps();
         state.mcps = mcps;
         $("#badge-mcps").textContent = mcps.length;
-        toast(`${mcpToggle} ${next ? "enabled" : "disabled"} in ${version}`, "ok");
+        renderMcpMatrix();
+        toast(`${mcpToggle} ${next ? "enabled" : "removed"} in ${version}`, "ok");
       } catch (err) {
         toast(String(err?.message ?? err), "error");
       }
@@ -2130,11 +2152,130 @@ function readTargets(prefix) {
   return $$(`.target-cb[data-prefix="${prefix}"]`).filter((b) => b.checked).map((b) => b.value);
 }
 
+function parseGitHubRepoUrl(value) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/.*)?$/i);
+  if (!match) throw new Error("Paste a GitHub repo link like https://github.com/owner/repo");
+  return { owner: match[1], repo: match[2] };
+}
+
+function sanitizeMcpNameFromRepo(repo) {
+  const cleaned = String(repo ?? "")
+    .replace(/\.git$/i, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^[^A-Za-z0-9]+/, "")
+    .slice(0, 64);
+  return cleaned || "mcp-server";
+}
+
+async function fetchJson(url) {
+  const res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+  if (!res.ok) throw new Error(`GitHub request failed (${res.status})`);
+  return res.json();
+}
+
+async function fetchText(url) {
+  const res = await fetch(url, { headers: { Accept: "text/plain" } });
+  if (!res.ok) throw new Error(`GitHub request failed (${res.status})`);
+  return res.text();
+}
+
+async function detectMcpFromGitHub(repoUrl) {
+  const { owner, repo } = parseGitHubRepoUrl(repoUrl);
+  const full = `${owner}/${repo}`;
+  const repoData = await fetchJson(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+  const branch = repoData.default_branch || "main";
+  const name = sanitizeMcpNameFromRepo(repo);
+
+  // Known hosted/remote MCPs first.
+  if (owner.toLowerCase() === "github" && repo.toLowerCase() === "github-mcp-server") {
+    return { name: "github", kind: "remote", url: "https://api.githubcopilot.com/mcp", note: "Detected the official GitHub MCP server; using the hosted remote endpoint." };
+  }
+
+  // Prefer a hosted MCP endpoint when the README advertises one (e.g. Firecrawl's
+  // keyless https://mcp.firecrawl.dev/v2/mcp). This avoids requiring a local API key.
+  try {
+    const readme = await fetchText(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/README.md`);
+    const hosted = readme.match(/https:\/\/mcp\.[A-Za-z0-9.-]+\/v\d+\/mcp(?:-[A-Za-z0-9-]+)?/);
+    if (hosted) {
+      return {
+        name: name.replace(/-server$/, ""),
+        kind: "remote",
+        url: hosted[0],
+        note: "Detected a hosted MCP endpoint in the README; using it instead of a local API key.",
+      };
+    }
+  } catch (_) {
+    // README is optional; fall through to package.json detection.
+  }
+
+  // Common npm MCP packages: run via npx.
+  try {
+    const pkgText = await fetchText(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/package.json`);
+    const pkg = JSON.parse(pkgText);
+    const deps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
+    const noArgPackages = [
+      ["@playwright/mcp", "playwright"],
+      ["@modelcontextprotocol/server-memory", "memory"],
+      ["@modelcontextprotocol/server-sequential-thinking", "sequential-thinking"],
+      ["@modelcontextprotocol/server-everything", "everything"],
+    ];
+    for (const [pkgName, serverName] of noArgPackages) {
+      if (pkg.name === pkgName || deps[pkgName]) {
+        return { name: serverName, kind: "local", command: ["npx", "-y", pkgName], note: `Detected ${pkgName} in package.json.` };
+      }
+    }
+    if (pkg.bin && pkg.name) {
+      return { name: sanitizeMcpNameFromRepo(pkg.name), kind: "local", command: ["npx", "-y", String(pkg.name)], note: "Detected an npm bin entry; using npx." };
+    }
+  } catch (_) {
+    // package.json is optional; fall through to Python detection.
+  }
+
+  // Python MCP packages: look for a console-script entry point in pyproject.toml.
+  try {
+    const pyproject = await fetchText(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/pyproject.toml`);
+    const scriptsStart = pyproject.indexOf("[project.scripts]");
+    if (scriptsStart >= 0) {
+      const scriptsBlock = pyproject.slice(scriptsStart).split(/\n\s*\[/)[0];
+      const scriptMatch = scriptsBlock.match(/^([A-Za-z0-9._-]*mcp[A-Za-z0-9._-]*)\s*=\s*"([^"]+)"/im);
+      if (scriptMatch) {
+        const commandName = scriptMatch[1];
+        const projectName = pyproject.match(/^name\s*=\s*"([^"]+)"/m)?.[1] ?? name;
+        return {
+          name: sanitizeMcpNameFromRepo(projectName).replace(/-mcp$/, ""),
+          kind: "local",
+          command: [commandName],
+          note: `Detected Python MCP entry point ${commandName} in pyproject.toml. Install with pip install "${projectName}[ai]" first if the command is missing.`,
+        };
+      }
+    }
+    if (pyproject.includes("mcp") && pyproject.includes("scrapling")) {
+      return {
+        name: "scrapling",
+        kind: "local",
+        command: ["scrapling-mcp"],
+        note: "Detected the Scrapling Python MCP server; install with pip install \"scrapling[ai]\".",
+      };
+    }
+  } catch (_) {
+    // pyproject.toml is optional; fall through to a name-only detection.
+  }
+
+  return { name, kind: "local", command: [], note: `Found ${full}, but could not confidently detect a runnable MCP command. Fill the command manually, then add.` };
+}
+
 function openAddMcpModal() {
   openModal({
     title: "Add MCP server",
     wide: true,
     bodyHTML: `
+      <div class="field"><label for="mcp-github">GitHub repo link (optional)</label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="mcp-github" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" style="flex:1" />
+          <button class="btn btn-ghost btn-sm" id="mcp-detect-github" type="button">${icon("search", 14)} Detect</button>
+        </div>
+        <span class="setting-hint" id="mcp-github-note">Paste a repo link to prefill the server. Manual fields below still work.</span></div>
       <div class="field-row">
         <div class="field"><label for="mcp-name">Server name</label>
           <input id="mcp-name" type="text" placeholder="e.g. playwright" autocomplete="off" spellcheck="false" /></div>
@@ -2150,7 +2291,7 @@ function openAddMcpModal() {
         <button class="switch" id="mcp-enabled-toggle" role="switch" aria-checked="true"><span class="knob"></span></button>
       </div>
       ${targetPickerHTML("addmcp")}
-      <div class="setting-hint">A timestamped backup of every target config is created before writing. Disabled servers remain configured — toggle them per cell in the matrix.</div>`,
+      <div class="setting-hint">A timestamped backup of every target config is created before writing. Off removes a server completely in the matrix; GitHub detection is optional and never overrides your manual edits.</div>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
       {
@@ -2190,7 +2331,31 @@ function openAddMcpModal() {
     $("#mcp-command-field").style.display = remote ? "none" : "";
     $("#mcp-url-field").style.display = remote ? "" : "none";
   });
-  setTimeout(() => $("#mcp-name")?.focus(), 30);
+  $("#mcp-detect-github")?.addEventListener("click", async () => {
+    const note = $("#mcp-github-note");
+    const btn = $("#mcp-detect-github");
+    try {
+      btn.disabled = true;
+      note.textContent = "Detecting from GitHub…";
+      const detected = await detectMcpFromGitHub($("#mcp-github").value);
+      if (!$("#mcp-name").value.trim()) $("#mcp-name").value = detected.name;
+      $("#mcp-type").value = detected.kind;
+      $("#mcp-type").dispatchEvent(new Event("change"));
+      if (detected.kind === "remote") {
+        $("#mcp-url").value = detected.url ?? "";
+      } else if (detected.command?.length) {
+        $("#mcp-command").value = detected.command.join("\n");
+      }
+      note.textContent = detected.note;
+      toast("GitHub details detected", "ok");
+    } catch (err) {
+      note.textContent = String(err?.message ?? err);
+      toast(String(err?.message ?? err), "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  setTimeout(() => $("#mcp-github")?.focus(), 30);
 }
 
 function openMcpJsonEditor(name) {

@@ -302,37 +302,48 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 .folder-kind.project { color: var(--ok); }
 
 /* ══════════ versions grid ══════════ */
-.versions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 14px; }
-.version-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow-sm); position: relative; }
+.versions-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 14px; align-items: start; }
+.version-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; display: flex; flex-direction: column; gap: 13px; box-shadow: var(--shadow-sm); position: relative; box-sizing: border-box; overflow: hidden; }
 .version-card.is-default { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent), var(--shadow-sm); }
-.vc-head { display: flex; align-items: center; gap: 12px; }
-.vc-avatar { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-family: var(--mono); font-weight: 800; font-size: 15px; color: var(--accent-ink); background: var(--vc, var(--accent-grad)); background-image: var(--accent-grad); letter-spacing: .5px; }
-.vc-name { font-size: var(--fs-lg); font-weight: 750; display: flex; align-items: center; gap: 8px; }
-.vc-name-edit { display: inline-flex; border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 2px; border-radius: 6px; }
+.vc-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.vc-avatar { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; font-family: var(--mono); font-weight: 800; font-size: 13px; letter-spacing: .6px; color: var(--accent-ink); background: var(--vc, var(--accent-grad)); background-image: var(--accent-grad); box-shadow: inset 0 1px 0 color-mix(in srgb, white 22%, transparent); line-height: 1; }
+.vc-avatar span { display: block; transform: translateY(-0.5px); }
+.vc-main { min-width: 0; flex: 1; padding-top: 1px; }
+.vc-name { font-size: var(--fs-lg); font-weight: 750; display: flex; align-items: center; gap: 7px; line-height: 1.15; }
+.vc-name-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vc-name-edit { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; background: transparent; color: var(--faint); cursor: pointer; padding: 0; border-radius: 6px; }
 .vc-name-edit:hover { color: var(--text); background: var(--bg-3); }
 .vc-name-edit svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.vc-status { font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 3px; font-variant-numeric: tabular-nums; }
-.vc-default-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); background: var(--bg-3); color: var(--muted); font-size: 10.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; border-radius: 99px; padding: 6px 12px; cursor: pointer; transition: all .15s; }
-.vc-default-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.vc-status { font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 7px; margin-top: 5px; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.vc-status .dot { flex: 0 0 auto; width: 7px; height: 7px; }
+.vc-default-btn { flex: 0 0 auto; margin-left: auto; margin-top: 1px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); background: var(--bg-3); color: var(--muted); font-size: 10.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; border-radius: 99px; padding: 6px 12px; cursor: pointer; transition: all .15s; }
+.vc-default-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .vc-default-btn:hover { color: var(--accent-strong); border-color: var(--accent); }
-.version-card.is-default .vc-default-btn { color: var(--accent-ink); background: var(--accent-grad); border-color: transparent; }
+.version-card.is-default .vc-default-btn,
+.vc-default-btn.is-default { color: var(--accent-ink); background: var(--accent-grad); border-color: transparent; }
+.vc-default-btn.is-default svg { fill: currentColor; stroke: currentColor; }
 :root[data-theme="dark"] .vc-default-btn:hover { color: var(--accent); }
 
-.vc-meta { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--border); padding-top: 10px; }
-.vc-meta-row { display: grid; grid-template-columns: 74px minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 22px; }
-.vc-meta-label { font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.1px; color: var(--faint); }
-.vc-meta-value { font-family: var(--mono); font-size: 10px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-link { border: 0; background: transparent; color: var(--faint); cursor: pointer; font-size: 10px; padding: 2px 4px; border-radius: 6px; }
+.vc-meta { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 11px; }
+.vc-meta-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) auto; gap: 9px; align-items: center; min-height: 22px; }
+.vc-meta-label,
+.vc-bar-label { display: inline-flex; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.1px; color: var(--faint); line-height: 1; white-space: nowrap; }
+.vc-meta-label svg,
+.vc-bar-label svg { flex: 0 0 auto; width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.vc-meta-value { font-family: var(--mono); font-size: 10px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.vc-meta-spacer { width: 1px; height: 1px; }
+.mini-link { display: inline-flex; align-items: center; gap: 5px; border: 1px solid transparent; background: transparent; color: var(--faint); cursor: pointer; font-size: 10px; font-weight: 700; line-height: 1; padding: 4px 6px; border-radius: 6px; }
+.mini-link svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; display: block; }
 .mini-link:hover { color: var(--accent-strong); background: var(--bg-3); }
 :root[data-theme="dark"] .mini-link:hover { color: var(--accent); }
 
-.vc-bars { display: flex; flex-direction: column; gap: 8px; }
-.vc-bar-row { display: grid; grid-template-columns: 74px minmax(0,1fr) 118px; align-items: center; gap: 10px; }
+.vc-bars { display: flex; flex-direction: column; gap: 9px; }
+.vc-bar-row { display: grid; grid-template-columns: 86px minmax(0, 1fr) 118px; align-items: center; gap: 10px; }
 .vc-bar { height: 6px; border-radius: 99px; background: var(--bg-4); overflow: hidden; }
 .vc-bar-fill { height: 100%; border-radius: 99px; background: var(--accent-grad); transition: width .6s var(--ease); }
-.vc-bar-value { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.vc-bar-value { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.vc-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.vc-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
 .vc-error { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-xs); color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); border: 1px solid color-mix(in srgb, var(--err) 35%, transparent); border-radius: var(--radius-xs); padding: 9px 11px; line-height: 1.5; }
 .vc-error svg { flex: 0 0 auto; width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; margin-top: 1px; }
 

@@ -1,0 +1,14 @@
+﻿{
+    "items":  [
+                  {
+                      "id":  1,
+                      "timestamp":  "2026-11-09T00:27:45+05:30",
+                      "type":  "feature",
+                      "title":  "Create MCP servers from GitHub links",
+                      "description":  "User pastes a GitHub repository link and the app creates the MCP server setup automatically. This is an optional convenience feature. Manual MCP creation must also remain available.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-09T02:43:30+05:30",
+                      "completed_at":  "2026-11-09T03:00:00+05:30"
+                  }
+              ]
+}

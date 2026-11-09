@@ -217,10 +217,7 @@ fn analyze_config(config_dir: &Path) -> (String, bool, Option<String>, usize, us
                         };
                         if let Some(map) = mcp_container_ref(&doc) {
                             mcp_total = map.len();
-                            mcp_enabled = map
-                                .values()
-                                .filter(|entry| entry.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true))
-                                .count();
+                            mcp_enabled = map.values().filter(|entry| mcp_entry_enabled(entry, &layout)).count();
                         }
                         if let Some(arr) = doc.get("skills").and_then(|v| v.as_array()) {
                             for item in arr {
@@ -259,6 +256,25 @@ pub fn mcp_container_ref(doc: &serde_json::Value) -> Option<&serde_json::Map<Str
     doc.get("mcp").and_then(|m| m.as_object())
 }
 
+/// Whether an MCP entry is enabled for the given config layout.
+/// v1 honors `enabled`; v2 honors `disabled`. A leftover flag from the other
+/// layout is still read as a fallback so converting an entry between layouts
+/// preserves the user's intent. The canonical flag always wins when both exist.
+pub fn mcp_entry_enabled(entry: &serde_json::Value, layout: &str) -> bool {
+    let (canonical, legacy) = if layout == "v2" {
+        ("disabled", "enabled")
+    } else {
+        ("enabled", "disabled")
+    };
+    if let Some(flag) = entry.get(canonical).and_then(|v| v.as_bool()) {
+        return if canonical == "disabled" { !flag } else { flag };
+    }
+    if let Some(flag) = entry.get(legacy).and_then(|v| v.as_bool()) {
+        return if legacy == "disabled" { !flag } else { flag };
+    }
+    true
+}
+
 pub fn count_skill_dirs(path: &Path) -> usize {
     match fs::read_dir(path) {
         Ok(rd) => rd.flatten().filter(|e| e.path().is_dir()).count(),
@@ -271,7 +287,18 @@ fn run_version_string(cand: &Candidate) -> String {
     let mut child = match cand.ext.as_str() {
         "cmd" | "bat" => {
             let mut c = Command::new("cmd");
-            c.args(["/c", &format!("\"{}\" --version", path)]);
+            c.arg("/c");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                // `arg` re-quotes the embedded quotes and breaks `cmd /c`; raw_arg
+                // keeps the command line `cmd /c "C:\...\opencode.cmd" --version`.
+                c.raw_arg(format!("\"{}\" --version", path));
+            }
+            #[cfg(not(windows))]
+            {
+                c.arg(format!("\"{}\" --version", path));
+            }
             c
         }
         "ps1" => {
@@ -445,6 +472,16 @@ $env:XDG_CONFIG_HOME = "$root\config"
     }
 
     #[test]
+    fn mcp_enabled_flags_are_layout_aware() {
+        assert!(mcp_entry_enabled(&json!({}), "v1"));
+        assert!(!mcp_entry_enabled(&json!({ "enabled": false }), "v1"));
+        assert!(mcp_entry_enabled(&json!({ "disabled": false }), "v2"));
+        assert!(!mcp_entry_enabled(&json!({ "disabled": true }), "v2"));
+        // Legacy flag fallback in a v2 config.
+        assert!(!mcp_entry_enabled(&json!({ "enabled": false }), "v2"));
+    }
+
+    #[test]
     fn counts_skill_directories_only() {
         let base = std::env::temp_dir().join(format!(
             "occ-detect-test-{}-{}",
@@ -458,6 +495,30 @@ $env:XDG_CONFIG_HOME = "$root\config"
         fs::create_dir_all(base.join("skill-b")).unwrap();
         fs::write(base.join("loose-file.md"), "not a skill").unwrap();
         assert_eq!(count_skill_dirs(&base), 2);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn version_probe_runs_cmd_shim_with_spaces_in_path() {
+        let base = std::env::temp_dir().join(format!(
+            "occ detect test {}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let shim = base.join("opencode.cmd");
+        fs::write(&shim, "@echo off\r\necho 1.2.3\r\n").unwrap();
+        let cand = Candidate {
+            base: "opencode".into(),
+            path: shim,
+            ext: "cmd".into(),
+            rank: 0,
+        };
+        assert_eq!(run_version_string(&cand), "1.2.3");
         let _ = fs::remove_dir_all(&base);
     }
 }

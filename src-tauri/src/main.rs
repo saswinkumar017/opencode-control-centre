@@ -438,8 +438,21 @@ fn list_mcps(state: State<'_, AppState>) -> Vec<configf::McpRow> {
 
 #[tauri::command]
 fn toggle_mcp(state: State<'_, AppState>, version_id: String, name: String, enable: bool) -> Result<(), String> {
-    let v = find_version(&state, &version_id)?;
-    configf::toggle_mcp(&v, &name, enable)
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let v = versions
+        .iter()
+        .find(|v| v.id == version_id)
+        .ok_or_else(|| format!("Installation '{}' is not detected", version_id))?
+        .clone();
+    configf::toggle_mcp(&versions, &v, &name, enable)
+}
+
+#[tauri::command]
+fn remove_disabled_mcps(state: State<'_, AppState>) -> Result<usize, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::remove_disabled_mcps(&versions)
 }
 
 #[tauri::command]
@@ -904,6 +917,7 @@ fn main() {
             workspace_agents_path,
             list_mcps,
             toggle_mcp,
+            remove_disabled_mcps,
             install_mcp,
             add_mcp,
             remove_mcp,

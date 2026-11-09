@@ -42,6 +42,7 @@ export const api = {
 
   listMcps: () => invoke("list_mcps"),
   toggleMcp: (version_id, name, enable) => invoke("toggle_mcp", { versionId: version_id, name, enable }),
+  removeDisabledMcps: () => invoke("remove_disabled_mcps"),
   installMcp: (name, target_ids) => invoke("install_mcp", { name, targetIds: target_ids }),
   addMcp: (name, entry, target_ids) => invoke("add_mcp", { name, entry, targetIds: target_ids }),
   removeMcp: (name, target_ids) => invoke("remove_mcp", { name, targetIds: target_ids }),

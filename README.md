@@ -24,8 +24,13 @@ OpenCode Control Centre solves that:
   pins, recents and keyboard-first launching.
 - **Per-installation targeting** — adding an MCP server or skill asks exactly
   which detected installations should receive it, never all-or-nothing.
+- **Add MCP from a GitHub link** — paste a repository URL and the app detects a
+  runnable setup from the README, `package.json` or `pyproject.toml`, then
+  prefills name, kind (local command or remote URL) and target installations.
+  Manual creation still works exactly as before.
 - **One place for every config** — a matrix of MCP servers and skills across all
-  installations, with backup-before-every-write.
+  installations, with backup-before-every-write. Turning an MCP off deletes its
+  entry from that installation's config instead of leaving a disabled stub.
 - **Health** — an action-oriented audit of config files, skill links,
   index roots, MCP drift, AGENTS.md size and backups.
 - **AGENTS.md management** — create and edit global instruction files per
@@ -44,10 +49,10 @@ OpenCode Control Centre solves that:
 | **Dashboard** | File-explorer folder tree over the workspace roots, fast indexed file/folder search, a launch panel for every detected installation, pinned projects, recent sessions and live stats |
 | **Projects** | Indexed folder browser, pin/unpin, per-installation launch chips, copy path, desktop shortcut generation, index-root management |
 | **Workspace** | Lazy hierarchical file tree over the added workspace roots, indexed fuzzy search across file and folder names, in-tree AGENTS.md editing, reveal/copy actions |
-| **Installations** | Auto-detected cards with version, binary, config health, MCP/skill usage, per-installation launch arguments, raw JSON editor and default selection |
+| **Installations** | Auto-detected cards with a version/config status line, binary, config file, shim, launch arguments, MCP/skill usage bars and bottom-aligned actions; default selection, rename, raw JSON editor |
 | **AGENTS.md** | Global instruction files per installation and project-level files for any folder; create, edit, template, delete (recoverable) and browse automatic backups |
 | **Health** | Config validity, shared config homes, missing shared skill folders, local skills without `SKILL.md`, missing roots, stale index, MCP drift, AGENTS.md size and backup usage — each finding has a direct action, and the report can be copied |
-| **MCP Servers** | Matrix across installations: enable/disable per cell, copy a definition into other installations, edit raw JSON, add local/remote servers with per-installation targeting, remove |
+| **MCP Servers** | Matrix across installations: toggle per cell (off removes the entry from that config), copy a definition into other installations, edit raw JSON, add local/remote servers manually or from a GitHub repo link, remove |
 | **Skills** | Local vs shared skill matrix, install/copy per installation, import a folder, create from a template, preview `SKILL.md`, unlink shared folders, recoverable removal |
 | **Backups** | Timestamped backup before every write (last 30 per installation), restore in one click, and a diff view against the current config |
 | **Settings** | Dark / Light / System theme, six accent colours, terminal selection, default installation, close-to-tray, global shortcut, auto-reindex, launch-argument defaults, settings export |

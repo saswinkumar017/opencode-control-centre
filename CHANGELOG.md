@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Create MCP servers from a GitHub link**: the Add MCP dialog accepts a
+  repository URL and detects a runnable setup, prefilling name, kind and target
+  fields. Detection looks for a hosted endpoint in the README, an npm package
+  with a `bin` entry in `package.json`, or a Python console script in
+  `pyproject.toml`; a name-only fallback keeps manual entry available. Live
+  checks include `firecrawl/firecrawl-mcp-server` (hosted
+  `https://mcp.firecrawl.dev/v2/mcp`) and `d4vinci/Scrapling`
+  (`scrapling-mcp` from `pyproject.toml`).
+- Backend test covering GitHub-detected entries through the same
+  `list_mcps_from_versions` path the matrix uses.
+
+### Changed
+
+- **Turning an MCP off now removes it completely** from that installation's
+  config instead of writing a disabled stub. Disabled entries left by older
+  builds are removed at startup; enabling a missing server restores the
+  definition from another installation that still has it.
+- **Installations page refresh**: larger initials avatars, icon-labelled
+  metadata rows with aligned columns, a filled star for the default
+  installation, and bottom-aligned card actions. Cards keep their natural
+  height instead of being stretched to match their neighbour.
+- The MCP matrix now re-renders after a toggle so restored/removed cells update
+  immediately.
+
+### Fixed
+
+- In-app GitHub detection was blocked by the Tauri CSP (`connect-src 'self'`);
+  `api.github.com` and `raw.githubusercontent.com` are now allowed.
+- Version probing of `.cmd`/`.bat` shims with spaces in their path failed
+  (`cmd /c` re-quoting), which showed a command error instead of the version on
+  the Installations page. Version strings already prefixed with `v` are no
+  longer shown as `vv…`.
+
 ## [1.2.0] - 2026-11-08
 
 ### Added

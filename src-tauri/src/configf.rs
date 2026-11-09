@@ -140,8 +140,67 @@ fn mcp_container_immut(doc: &Value) -> Option<&Map<String, Value>> {
     detect::mcp_container_ref(doc)
 }
 
-fn entry_enabled(entry: &Value) -> bool {
-    entry.get("enabled").and_then(|e| e.as_bool()).unwrap_or(true)
+/// v2 stores servers under `mcp.servers` and uses `disabled`; v1 stores them
+/// directly under `mcp` and uses `enabled`. Never mix the two, or OpenCode
+/// silently ignores the toggle.
+fn doc_mcp_layout(doc: &Value) -> &'static str {
+    if doc.pointer("/mcp/servers").map(|s| s.is_object()).unwrap_or(false) {
+        "v2"
+    } else {
+        "v1"
+    }
+}
+
+fn entry_enabled(entry: &Value, layout: &str) -> bool {
+    detect::mcp_entry_enabled(entry, layout)
+}
+
+/// Write the canonical boolean flag for the given config layout and drop the
+/// flag that OpenCode would ignore.
+fn set_entry_enabled(entry: &mut Value, layout: &str, enable: bool) -> Result<(), String> {
+    let obj = entry
+        .as_object_mut()
+        .ok_or_else(|| "MCP entry is not an object".to_string())?;
+    if layout == "v2" {
+        obj.remove("enabled");
+        obj.insert("disabled".into(), Value::Bool(!enable));
+    } else {
+        obj.remove("disabled");
+        obj.insert("enabled".into(), Value::Bool(enable));
+    }
+    Ok(())
+}
+
+fn normalize_entry_flags(entry: &mut Value, layout: &str) -> Result<(), String> {
+    let enabled = entry_enabled(entry, layout);
+    set_entry_enabled(entry, layout, enabled)
+}
+
+/// Remove every effectively-disabled MCP entry from a parsed config document.
+/// Control Centre treats off as removed completely, so disabled entries are
+/// deleted rather than kept as `disabled` flags. Returns whether anything changed.
+fn remove_disabled_entries_in_doc(doc: &mut Value) -> bool {
+    let layout = doc_mcp_layout(doc);
+    let map = doc.get_mut("mcp").and_then(|m| {
+        if layout == "v2" {
+            m.get_mut("servers").and_then(|s| s.as_object_mut())
+        } else {
+            m.as_object_mut()
+        }
+    });
+    let Some(map) = map else {
+        return false;
+    };
+    let disabled: Vec<String> = map
+        .iter()
+        .filter(|(_, entry)| !entry_enabled(entry, layout))
+        .map(|(name, _)| name.clone())
+        .collect();
+    let changed = !disabled.is_empty();
+    for name in disabled {
+        map.remove(&name);
+    }
+    changed
 }
 
 fn mcp_preview(entry: &Value) -> (String, String) {
@@ -200,10 +259,14 @@ pub struct McpRow {
 
 pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_version: &str) -> Vec<McpRow> {
     let versions = get_versions(aliases, default_version);
+    list_mcps_from_versions(&versions)
+}
+
+fn list_mcps_from_versions(versions: &[detect::VersionInfo]) -> Vec<McpRow> {
     let mut union: BTreeSet<String> = BTreeSet::new();
     let mut docs: Vec<Option<Value>> = Vec::new();
 
-    for v in &versions {
+    for v in versions {
         let doc = if v.has_config {
             load_doc(Path::new(&v.config_file)).ok()
         } else {
@@ -223,6 +286,7 @@ pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_ve
         let mut first_type = "local".to_string();
         let mut first_preview = String::new();
         for (v, doc) in versions.iter().zip(docs.iter()) {
+            let layout = doc.as_ref().map(doc_mcp_layout).unwrap_or("v1");
             let cell = match doc {
                 Some(d) => match mcp_container_immut(d).and_then(|m| m.get(&name)) {
                     Some(entry) => {
@@ -232,7 +296,7 @@ pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_ve
                             first_preview = preview.clone();
                         }
                         McpCell {
-                            state: if entry_enabled(entry) {
+                            state: if entry_enabled(entry, layout) {
                                 "enabled".into()
                             } else {
                                 "disabled".into()
@@ -265,38 +329,73 @@ pub fn list_mcps(aliases: &std::collections::HashMap<String, String>, default_ve
     rows
 }
 
-pub fn toggle_mcp(version: &detect::VersionInfo, name: &str, enable: bool) -> Result<(), String> {
-    mutate_config(version, |doc| {
-        let (container, _) = mcp_container_mut(doc);
-        let entry = container
-            .get_mut(name)
-            .ok_or_else(|| format!("MCP '{}' is not installed in {}", name, version.id))?;
-        if !entry.is_object() {
-            return Err(format!("MCP '{}' entry is not an object", name));
+fn find_mcp_source(versions: &[detect::VersionInfo], name: &str, exclude_id: Option<&str>) -> Option<Value> {
+    for v in versions {
+        if exclude_id == Some(v.id.as_str()) {
+            continue;
         }
-        entry["enabled"] = Value::Bool(enable);
-        Ok(())
+        if let Ok(doc) = load_doc(Path::new(&v.config_file)) {
+            if let Some(entry) = mcp_container_immut(&doc).and_then(|m| m.get(name)).cloned() {
+                return Some(entry);
+            }
+        }
+    }
+    None
+}
+
+fn apply_mcp_toggle(
+    container: &mut Map<String, Value>,
+    layout: &str,
+    name: &str,
+    enable: bool,
+    version_id: &str,
+    source: Option<Value>,
+) -> Result<(), String> {
+    if !enable {
+        // Off means removed completely, not disabled. A missing entry is
+        // already removed, so this is intentionally idempotent.
+        container.remove(name);
+        return Ok(());
+    }
+    if let Some(entry) = container.get_mut(name) {
+        return set_entry_enabled(entry, layout, true);
+    }
+    // Off removed the entry earlier, but the UI can still ask to turn it on.
+    // Restore it from another installation instead of erroring out.
+    let mut entry = source.ok_or_else(|| format!("MCP '{}' is not installed in {}", name, version_id))?;
+    set_entry_enabled(&mut entry, layout, true)?;
+    container.insert(name.to_string(), entry);
+    Ok(())
+}
+
+pub fn toggle_mcp(
+    versions: &[detect::VersionInfo],
+    version: &detect::VersionInfo,
+    name: &str,
+    enable: bool,
+) -> Result<(), String> {
+    let source = if enable {
+        find_mcp_source(versions, name, Some(version.id.as_str()))
+    } else {
+        None
+    };
+    mutate_config(version, |doc| {
+        let (container, layout) = mcp_container_mut(doc);
+        apply_mcp_toggle(container, layout, name, enable, &version.id, source.clone())
     })
 }
 
 pub fn install_mcp(versions: &[detect::VersionInfo], target_ids: &[String], name: &str) -> Result<usize, String> {
-    // Find a source entry from any provided version that has it.
-    let mut source: Option<Value> = None;
-    for v in versions {
-        if let Ok(doc) = load_doc(Path::new(&v.config_file)) {
-            if let Some(entry) = mcp_container_immut(&doc).and_then(|m| m.get(name)).cloned() {
-                source = Some(entry);
-                break;
-            }
-        }
-    }
-    let entry = source.ok_or_else(|| format!("No version has MCP '{}' to copy from", name))?;
+    let entry =
+        find_mcp_source(versions, name, None).ok_or_else(|| format!("No version has MCP '{}' to copy from", name))?;
     let mut count = 0;
     for id in target_ids {
         if let Some(v) = versions.iter().find(|v| &v.id == id) {
             mutate_config(v, |doc| {
-                let (container, _) = mcp_container_mut(doc);
-                container.insert(name.to_string(), entry.clone());
+                let (container, layout) = mcp_container_mut(doc);
+                let mut copy = entry.clone();
+                normalize_entry_flags(&mut copy, layout)?;
+                container.insert(name.to_string(), copy);
                 Ok(())
             })?;
             count += 1;
@@ -351,15 +450,14 @@ pub fn add_mcp(
             _ => return Err("Local MCP requires 'command' as a non-empty array of strings".into()),
         }
     }
-    if entry.get("enabled").is_none() {
-        entry["enabled"] = Value::Bool(true);
-    }
     let mut count = 0;
     for id in target_ids {
         if let Some(v) = versions.iter().find(|v| &v.id == id) {
             mutate_config(v, |doc| {
-                let (container, _) = mcp_container_mut(doc);
-                container.insert(name.to_string(), entry.clone());
+                let (container, layout) = mcp_container_mut(doc);
+                let mut copy = entry.clone();
+                normalize_entry_flags(&mut copy, layout)?;
+                container.insert(name.to_string(), copy);
                 Ok(())
             })?;
             count += 1;
@@ -403,10 +501,32 @@ pub fn save_mcp_entry(version: &detect::VersionInfo, name: &str, json_text: &str
         return Err("MCP entry must be a JSON object".into());
     }
     mutate_config(version, |doc| {
-        let (container, _) = mcp_container_mut(doc);
-        container.insert(name.to_string(), entry.clone());
+        let (container, layout) = mcp_container_mut(doc);
+        let mut normalized = entry.clone();
+        normalize_entry_flags(&mut normalized, layout)?;
+        container.insert(name.to_string(), normalized);
         Ok(())
     })
+}
+
+/// Remove disabled MCP entries from every installation. Only files that
+/// actually contain a disabled entry are rewritten, so untouched configs stay
+/// byte-for-byte the same.
+pub fn remove_disabled_mcps(versions: &[detect::VersionInfo]) -> Result<usize, String> {
+    let mut changed_versions = 0usize;
+    for v in versions {
+        let path = PathBuf::from(&v.config_file);
+        if !path.exists() {
+            continue;
+        }
+        let mut doc = load_doc(&path)?;
+        if remove_disabled_entries_in_doc(&mut doc) {
+            backup_file(&path, &v.id)?;
+            atomic_write_json(&path, &doc)?;
+            changed_versions += 1;
+        }
+    }
+    Ok(changed_versions)
 }
 
 // ---------- skills matrix ----------
@@ -824,10 +944,145 @@ mod tests {
     }
 
     #[test]
-    fn enabled_defaults_to_true() {
-        assert!(entry_enabled(&json!({})));
-        assert!(entry_enabled(&json!({ "enabled": true })));
-        assert!(!entry_enabled(&json!({ "enabled": false })));
+    fn enabled_flags_are_layout_aware() {
+        // v1 reads `enabled`.
+        assert!(entry_enabled(&json!({}), "v1"));
+        assert!(entry_enabled(&json!({ "enabled": true }), "v1"));
+        assert!(!entry_enabled(&json!({ "enabled": false }), "v1"));
+
+        // v2 reads `disabled`.
+        assert!(entry_enabled(&json!({}), "v2"));
+        assert!(!entry_enabled(&json!({ "disabled": true }), "v2"));
+        assert!(entry_enabled(&json!({ "disabled": false }), "v2"));
+
+        // A legacy `enabled` flag is still honored until cleanup runs, but the
+        // canonical `disabled` flag wins when both are present.
+        assert!(!entry_enabled(&json!({ "enabled": false }), "v2"));
+        assert!(entry_enabled(&json!({ "enabled": false, "disabled": false }), "v2"));
+    }
+
+    #[test]
+    fn set_enabled_writes_canonical_flag_per_layout() {
+        let mut v2 = json!({ "enabled": false, "command": ["x"] });
+        set_entry_enabled(&mut v2, "v2", true).unwrap();
+        assert_eq!(v2, json!({ "command": ["x"], "disabled": false }));
+
+        let mut v1 = json!({ "disabled": true, "command": ["x"] });
+        set_entry_enabled(&mut v1, "v1", true).unwrap();
+        assert_eq!(v1, json!({ "command": ["x"], "enabled": true }));
+    }
+
+    #[test]
+    fn disabled_entries_are_removed_completely() {
+        let mut v2 = json!({
+            "mcp": { "servers": {
+                "legacy_off": { "enabled": false },
+                "canonical_off": { "disabled": true },
+                "on": { "enabled": true },
+                "canonical_on": { "disabled": false },
+                "plain": {}
+            }}
+        });
+        assert!(remove_disabled_entries_in_doc(&mut v2));
+        assert!(v2.pointer("/mcp/servers/legacy_off").is_none());
+        assert!(v2.pointer("/mcp/servers/canonical_off").is_none());
+        assert!(v2.pointer("/mcp/servers/on").is_some());
+        assert!(v2.pointer("/mcp/servers/canonical_on").is_some());
+        assert!(v2.pointer("/mcp/servers/plain").is_some());
+        // Second pass is a no-op.
+        assert!(!remove_disabled_entries_in_doc(&mut v2));
+
+        let mut v1 = json!({ "mcp": { "off": { "disabled": true }, "on": { "enabled": true } } });
+        assert!(remove_disabled_entries_in_doc(&mut v1));
+        assert!(v1.pointer("/mcp/off").is_none());
+        assert_eq!(v1.pointer("/mcp/on/enabled"), Some(&json!(true)));
+    }
+
+    #[test]
+    fn toggle_restores_missing_entry_from_source_when_enabling() {
+        let mut container = Map::new();
+        let source = json!({ "type": "local", "command": ["npx", "-y", "@playwright/mcp"], "enabled": false });
+        apply_mcp_toggle(&mut container, "v2", "playwright", true, "opencode-v2", Some(source)).unwrap();
+        let entry = container.get("playwright").unwrap();
+        assert_eq!(entry.pointer("/disabled"), Some(&json!(false)));
+        assert!(entry.get("enabled").is_none());
+
+        // Enabling with no source anywhere still errors.
+        let mut empty = Map::new();
+        assert!(apply_mcp_toggle(&mut empty, "v2", "missing", true, "opencode-v2", None).is_err());
+
+        // Disabling removes the entry completely.
+        apply_mcp_toggle(&mut container, "v2", "playwright", false, "opencode-v2", None).unwrap();
+        assert!(container.get("playwright").is_none());
+    }
+
+    #[test]
+    fn add_mcp_writes_detected_github_entry_for_matrix() {
+        let base = std::env::temp_dir().join(format!(
+            "occ-add-mcp-detect-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&base).unwrap();
+        let config_file = base.join("opencode.json");
+        fs::write(&config_file, r#"{ "mcp": { "servers": {} } }"#).unwrap();
+        let version = detect::VersionInfo {
+            id: "opencode-test-detect".into(),
+            name: "opencode-test-detect".into(),
+            binary: "opencode-test-detect".into(),
+            kind: "cmd".into(),
+            version: "test".into(),
+            layout: "v2".into(),
+            has_config: true,
+            config_error: None,
+            config_dir: base.to_string_lossy().to_string(),
+            config_file: config_file.to_string_lossy().to_string(),
+            mcp_total: 0,
+            mcp_enabled: 0,
+            skills_local: 0,
+            skills_shared: 0,
+            wrapper: false,
+            is_default: false,
+        };
+        let detected = json!({ "type": "local", "command": ["npx", "-y", "@modelcontextprotocol/server-memory"] });
+        let count = add_mcp(
+            std::slice::from_ref(&version),
+            &["opencode-test-detect".to_string()],
+            "memory",
+            detected,
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+        let doc = load_doc(&config_file).unwrap();
+        assert_eq!(
+            doc.pointer("/mcp/servers/memory/command"),
+            Some(&json!(["npx", "-y", "@modelcontextprotocol/server-memory"]))
+        );
+        assert_eq!(doc.pointer("/mcp/servers/memory/disabled"), Some(&json!(false)));
+        assert!(mcp_container_immut(&doc).unwrap().contains_key("memory"));
+        let rows = list_mcps_from_versions(std::slice::from_ref(&version));
+        let row = rows.iter().find(|r| r.name == "memory").expect("matrix row for memory");
+        assert_eq!(row.per_version.get("opencode-test-detect").unwrap().state, "enabled");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn entry_normalization_converts_across_layouts() {
+        let mut entry = json!({ "enabled": false, "type": "local", "command": ["x"] });
+        normalize_entry_flags(&mut entry, "v2").unwrap();
+        assert_eq!(entry.pointer("/disabled"), Some(&json!(true)));
+        assert!(entry.get("enabled").is_none());
+
+        normalize_entry_flags(&mut entry, "v1").unwrap();
+        assert_eq!(entry.pointer("/enabled"), Some(&json!(false)));
+        assert!(entry.get("disabled").is_none());
+
+        let mut fresh = json!({ "type": "remote", "url": "https://x" });
+        normalize_entry_flags(&mut fresh, "v2").unwrap();
+        assert_eq!(fresh.pointer("/disabled"), Some(&json!(false)));
     }
 
     #[test]
