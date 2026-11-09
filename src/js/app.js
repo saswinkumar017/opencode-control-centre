@@ -70,7 +70,7 @@ async function init() {
   const cleaned = await api.removeDisabledMcps().catch(() => 0);
   await refreshAll();
   if (cleaned > 0) {
-    toast(`Removed disabled MCP entries from ${cleaned} config${cleaned === 1 ? "" : "s"}`, "ok");
+    toast(`Cleaned ${cleaned} config${cleaned === 1 ? "" : "s"}`, "ok");
   }
   onAppEvent("index-rebuilt", async () => {
     await refreshIndexOnly();
@@ -267,7 +267,7 @@ function wireTopbar() {
       resetWorkspaceTree();
       await ensureWorkspaceTree();
       renderHeroResults(stateToQuery());
-      toast("Installations and folder index rescanned", "ok");
+      toast("Rescanned", "ok");
     } catch (err) {
       toast(String(err?.message ?? err), "error");
     } finally {
@@ -280,7 +280,7 @@ function wireTopbar() {
 async function backupNow() {
   try {
     const n = await api.backupAll();
-    toast(`Backed up ${n} config file${n === 1 ? "" : "s"} — originals kept in the backups folder`, "ok");
+    toast(`Backed up ${n}`, "ok");
     renderBackups();
     await refreshHealth();
   } catch (err) {
@@ -310,7 +310,7 @@ function renderStatusPill() {
   } else if (broken > 0) {
     pill.innerHTML = `<span class="dot dot-warn"></span>${n} installations · ${broken} config error${broken > 1 ? "s" : ""}`;
   } else {
-    pill.innerHTML = `<span class="dot dot-ok"></span>${n} installation${n > 1 ? "s" : ""} ready`;
+    pill.innerHTML = `<span class="dot dot-ok"></span>${n} installation${n > 1 ? "s" : ""}`;
   }
 }
 
@@ -364,11 +364,11 @@ function renderStats() {
   const installing = state.versions.map((v) => v.name).join(" · ") || "none";
   $("#stat-grid").innerHTML =
     statCard({ iconName: "terminal", value: String(state.versions.length), label: "Installations", sub: installing }) +
-    statCard({ iconName: "server", value: String(state.mcps.length), label: "MCP servers", sub: `${enabledMcp} enabled across configs` }) +
+    statCard({ iconName: "server", value: String(state.mcps.length), label: "MCP servers", sub: `${enabledMcp} enabled` }) +
     statCard({ iconName: "zap", value: String(state.skills.length), label: "Skills", sub: `${localSkills} local · ${sharedSkills} shared` }) +
-    statCard({ iconName: "star", value: String(state.pins.length), label: "Pinned projects", sub: "one keystroke launch" });
+    statCard({ iconName: "star", value: String(state.pins.length), label: "Pinned projects", sub: "quick launch" });
   $("#hero-installation-count").textContent =
-    state.versions.length === 0 ? "no PATH installs found" : `${state.versions.length} PATH installation${state.versions.length > 1 ? "s" : ""} detected`;
+    state.versions.length === 0 ? "no installations" : `${state.versions.length} installation${state.versions.length > 1 ? "s" : ""}`;
 }
 
 function versionChipsHTML(path, compact = false) {
@@ -500,7 +500,7 @@ function wireDashboard() {
     if (!btn || btn.disabled) return;
     const folder = dashboardFolderPath();
     if (!folder) {
-      toast("Pick a folder in the explorer first", "info");
+      toast("Pick a folder first", "info");
       return;
     }
     launchFolder(folder, btn.dataset.dashLaunch);
@@ -509,7 +509,7 @@ function wireDashboard() {
   $("#dash-reveal")?.addEventListener("click", () => {
     const folder = dashboardFolderPath();
     if (!folder) {
-      toast("Pick a folder in the explorer first", "info");
+      toast("Pick a folder first", "info");
       return;
     }
     api.openPath(folder).catch((err) => toast(String(err?.message ?? err), "error"));
@@ -590,7 +590,7 @@ async function togglePin(path) {
       toast("Unpinned", "ok");
     } else {
       state.pins = await api.addPin(path);
-      toast("Pinned — now one click away", "ok");
+      toast("Pinned", "ok");
     }
     renderPinned();
     renderHeroResults(stateToQuery());
@@ -679,7 +679,7 @@ function renderDashboardLaunchPanel() {
 
   host.innerHTML = state.versions.map((v, i) => `
     <button class="dash-version" data-dash-launch="${esc(v.id)}" style="--vc:${vColor(v.id)}"
-            ${folder ? "" : "disabled"} title="${folder ? `Launch ${esc(v.id)} in ${esc(folder)}` : "Select a folder first"}">
+            ${folder ? "" : "disabled"} title="${folder ? `Launch ${esc(v.id)}` : "Pick folder first"}">
       <i></i>
       <span class="dash-version-copy">
         <span class="dash-version-name">${esc(v.id)}</span>
@@ -708,7 +708,7 @@ async function renderHeroResults(query) {
     }
     tree?.classList.remove("is-hidden");
     if (title) title.textContent = "Workspace explorer";
-    if (sub) sub.textContent = "Folders load on demand · type above for indexed search";
+    if (sub) sub.textContent = "Folders load on demand · search above";
     renderDashboardExplorer();
     return;
   }
@@ -1353,7 +1353,7 @@ async function rebuildWorkspaceIndex(notify) {
   ws.building = true;
   const btn = $("#btn-workspace-rebuild");
   btn?.classList.add("spinning");
-  if (notify) toast("Rebuilding workspace index…", "info");
+  if (notify) toast("Rebuilding index…", "info");
   try {
     const stats = await api.rebuildWorkspaceIndex();
     ws.stats = stats;
@@ -1370,7 +1370,7 @@ async function rebuildWorkspaceIndex(notify) {
     renderWorkspacePage();
     renderWorkspaceResults();
     renderBadges();
-    if (notify) toast(`Workspace index ready — ${(stats.total ?? 0).toLocaleString()} entries`, "ok");
+    if (notify) toast(`Index ready: ${(stats.total ?? 0).toLocaleString()}`, "ok");
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   } finally {
@@ -1384,7 +1384,7 @@ async function addWorkspaceRoot() {
   if (!picked) return;
   const current = effectiveRoots();
   if (current.some((p) => p.toLowerCase() === picked.toLowerCase())) {
-    toast("That folder is already a workspace", "info");
+    toast("Already a workspace", "info");
     return;
   }
   try {
@@ -1426,10 +1426,9 @@ function renderVersionCards() {
   if (state.versions.length === 0) {
     grid.innerHTML = `
       <div class="empty-state" style="grid-column:1/-1;padding:48px 24px">
-        <strong>No OpenCode installations found on PATH</strong>
-        Install opencode (or add its shim folder to PATH), then rescan. Anything matching
-        <code>opencode*</code> on PATH is picked up automatically.
-        <div style="margin-top:14px"><button class="btn btn-primary" id="empty-rescan">${icon("refresh", 15)} Rescan PATH</button></div>
+        <strong>No installations on PATH</strong>
+        Install opencode, then rescan.
+        <div style="margin-top:14px"><button class="btn btn-primary" id="empty-rescan">${icon("refresh", 15)} Rescan</button></div>
       </div>`;
     $("#empty-rescan")?.addEventListener("click", () => { refreshVersions(); });
     return;
@@ -1440,10 +1439,10 @@ function renderVersionCards() {
     const skillPct = Math.min(100, (v.skills_local + v.skills_shared) * 2);
     const ver = /^v/i.test(v.version) ? v.version : `v${v.version}`;
     const status = v.config_error
-      ? `<span class="dot dot-err"></span> config unreadable`
+      ? `<span class="dot dot-err"></span> unreadable`
       : v.has_config
-        ? `<span class="dot dot-ok"></span> ${esc(ver)} · config healthy`
-        : `<span class="dot dot-warn"></span> ${esc(ver)} · no config yet`;
+        ? `<span class="dot dot-ok"></span> ${esc(ver)} · healthy`
+        : `<span class="dot dot-warn"></span> ${esc(ver)} · no config`;
     const initials = (v.id.replace(/^opencode[-_.]?/i, "").slice(0, 3) || "oc").toUpperCase();
     return `
     <article class="version-card ${v.is_default ? "is-default" : ""}" style="--vc:${vColor(v.id)}">
@@ -1472,19 +1471,19 @@ function renderVersionCards() {
         </div>
         <div class="vc-meta-row">
           <span class="vc-meta-label">${icon("home", 12)} Shim</span>
-          <span class="vc-meta-value">${v.wrapper ? "isolated (shim sets env)" : "system default"}</span>
+          <span class="vc-meta-value">${v.wrapper ? "isolated" : "system"}</span>
           <span class="vc-meta-spacer" aria-hidden="true"></span>
         </div>
         <div class="vc-meta-row">
           <span class="vc-meta-label">${icon("zap", 12)} Args</span>
-          <span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "— none —"}</span>
-          <button class="mini-link" data-edit-args="${esc(v.id)}" title="Set default CLI arguments for this installation">${icon("edit", 12)}<span>edit</span></button>
+          <span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "None"}</span>
+          <button class="mini-link" data-edit-args="${esc(v.id)}" title="Default arguments">${icon("edit", 12)}<span>edit</span></button>
         </div>
       </div>
 
       <div class="vc-bars">
         <div class="vc-bar-row">
-          <span class="vc-bar-label">${icon("server", 12)} MCP active</span>
+          <span class="vc-bar-label">${icon("server", 12)} MCP</span>
           <div class="vc-bar"><div class="vc-bar-fill" style="width:${pct}%"></div></div>
           <span class="vc-bar-value">${v.mcp_enabled}/${v.mcp_total} on</span>
         </div>
@@ -1534,7 +1533,7 @@ function renamePrompt(versionId) {
     bodyHTML: `
       <div class="field"><label for="alias-input">Display name</label>
         <input id="alias-input" type="text" value="${esc(current)}" placeholder="${esc(versionId)}" spellcheck="false" />
-        <span class="setting-hint">Leave empty to reset to “${esc(versionId)}”. Local only — never touches any config.</span>
+        <span class="setting-hint">Empty resets to ${esc(versionId)}.</span>
       </div>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
@@ -1564,7 +1563,7 @@ async function editConfigRaw(versionId) {
     title: `Edit ${versionId} — opencode.json`,
     wide: true,
     bodyHTML: `
-      <div class="setting-hint">Saved with an automatic backup of the current file. Invalid JSON is rejected.</div>
+      <div class="setting-hint">Backs up first. Valid JSON only.</div>
       <textarea class="json-editor" id="raw-config-editor" spellcheck="false">${esc(raw)}</textarea>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
@@ -1601,7 +1600,7 @@ function wireHealthPage() {
       }
     }
     const ok = await copyText(lines.join("\n"));
-    toast(ok ? "Health report copied to clipboard" : "Copy failed", ok ? "ok" : "error");
+    toast(ok ? "Report copied" : "Copy failed", ok ? "ok" : "error");
   });
   $("#btn-health-run").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
@@ -1818,19 +1817,19 @@ function renderAgents() {
   summary.innerHTML = `
     <div class="agents-sum-card">
       <span class="agents-sum-value">${ready}/${all.length}</span>
-      <span class="agents-sum-label">files ready</span>
+      <span class="agents-sum-label">Ready</span>
     </div>
     <div class="agents-sum-card">
       <span class="agents-sum-value">${global.filter((a) => a.exists).length}/${global.length}</span>
-      <span class="agents-sum-label">global files</span>
+      <span class="agents-sum-label">Global</span>
     </div>
     <div class="agents-sum-card">
       <span class="agents-sum-value">${projects.filter((a) => a.exists).length}/${projects.length}</span>
-      <span class="agents-sum-label">project files</span>
+      <span class="agents-sum-label">Project</span>
     </div>
     <div class="agents-sum-card ${missing > 0 ? "warn" : ""}">
       <span class="agents-sum-value">${missing}</span>
-      <span class="agents-sum-label">not created</span>
+      <span class="agents-sum-label">Missing</span>
     </div>`;
 
   const filter = ($("#agents-filter")?.value ?? "").trim().toLowerCase();
@@ -1839,7 +1838,7 @@ function renderAgents() {
 
   if (!items.length) {
     host.innerHTML = all.length === 0
-      ? `<div class="empty-state"><strong>No AGENTS.md targets yet</strong>Create a global file for an installation, or add a project folder to manage its AGENTS.md.</div>`
+      ? `<div class="empty-state"><strong>No files</strong>Create one.</div>`
       : `<div class="empty-state"><strong>Nothing matches</strong>Try a different filter.</div>`;
     return;
   }
@@ -1854,14 +1853,14 @@ function renderAgents() {
           ${a.managed ? `<span class="agents-scope managed">managed</span>` : ""}
         </div>
         <div class="agents-path" title="${esc(a.path)}">${esc(truncateMiddle(a.path, 110))}</div>
-        <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · updated ${timeAgo(a.modified)}` : "not created yet"}</div>
+        <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · ${timeAgo(a.modified)}` : "Missing"}</div>
       </div>
       <span class="agents-status ${a.exists ? "exists" : "missing"}">${a.exists ? "ready" : "missing"}</span>
       <div class="agents-actions">
         <button class="btn btn-ghost btn-sm" data-agents-edit="${esc(a.path)}" data-agents-scope="${esc(a.scope)}" data-agents-exists="${a.exists}">${a.exists ? "Edit" : "Create"}</button>
         <button class="mini-btn" data-agents-reveal="${esc(a.exists ? a.path : a.owner)}" title="${a.exists ? "Open file" : "Open folder"}">${icon("external", 13)}</button>
-        ${a.exists ? `<button class="mini-btn danger" data-agents-delete="${esc(a.path)}" title="Delete (moved to the recycle folder)">${icon("trash", 13)}</button>` : ""}
-        ${a.scope === "project" && a.managed ? `<button class="mini-btn" data-agents-forget="${esc(a.owner)}" title="Stop managing this project">${icon("x", 13)}</button>` : ""}
+        ${a.exists ? `<button class="mini-btn danger" data-agents-delete="${esc(a.path)}" title="Delete">${icon("trash", 13)}</button>` : ""}
+        ${a.scope === "project" && a.managed ? `<button class="mini-btn" data-agents-forget="${esc(a.owner)}" title="Unmanage">${icon("x", 13)}</button>` : ""}
       </div>
     </div>`).join("");
 
@@ -1889,7 +1888,7 @@ function openAgentsEditor(path, scope, exists, onSaved) {
         <textarea id="agents-editor" class="json-editor agents-editor" spellcheck="false" placeholder="Write instructions for OpenCode...">${esc(text)}</textarea>
         <div class="agents-editor-foot">
           <button class="btn btn-ghost btn-sm" id="agents-insert-template">Insert template</button>
-          <span class="setting-hint">Saving backs up the current file first. OpenCode reads the change on the next session.</span>
+          <span class="setting-hint">Backs up before saving.</span>
         </div>`,
       actions: [
         { label: "Cancel", kind: "ghost" },
@@ -1992,10 +1991,10 @@ function wireMcpsPage() {
 function mcpCellHTML(row, versionId) {
   const cell = row.per_version?.[versionId] ?? { state: "missing" };
   if (cell.state === "missing") {
-    return `<button class="missing-btn" data-mcp-install="${esc(row.name)}" data-version="${esc(versionId)}" title="Install '${esc(row.name)}' into ${esc(versionId)} from another installation">${icon("plus", 11)} add</button>`;
+    return `<button class="missing-btn" data-mcp-install="${esc(row.name)}" data-version="${esc(versionId)}" title="Copy '${esc(row.name)}' into ${esc(versionId)}">${icon("plus", 11)} add</button>`;
   }
   const checked = cell.state === "enabled";
-  return `<button class="switch" role="switch" aria-checked="${checked}" data-mcp-toggle="${esc(row.name)}" data-version="${esc(versionId)}" title="${checked ? "Enabled - click to remove completely" : "Disabled - click to enable"}"><span class="knob"></span></button>`;
+  return `<button class="switch" role="switch" aria-checked="${checked}" data-mcp-toggle="${esc(row.name)}" data-version="${esc(versionId)}" title="${checked ? "Enabled — click to remove" : "Disabled — click to enable"}"><span class="knob"></span></button>`;
 }
 
 function renderMcpMatrix() {
@@ -2028,20 +2027,19 @@ function renderMcpMatrix() {
       ${versions.map((v) => `<td>${mcpCellHTML(row, v.id)}</td>`).join("")}
       <td>
         <div class="row-actions">
-          <button class="mini-btn" data-mcp-install-all="${esc(row.name)}" title="Install into every installation missing it">${icon("layers", 13)}</button>
-          <button class="mini-btn" data-mcp-edit="${esc(row.name)}" title="Edit raw JSON entry">${icon("edit", 13)}</button>
-          <button class="mini-btn danger" data-mcp-remove="${esc(row.name)}" title="Remove from all installations">${icon("trash", 13)}</button>
+          <button class="mini-btn" data-mcp-install-all="${esc(row.name)}" title="Add to all missing">${icon("layers", 13)}</button>
+          <button class="mini-btn" data-mcp-edit="${esc(row.name)}" title="Edit raw JSON">${icon("edit", 13)}</button>
+          <button class="mini-btn danger" data-mcp-remove="${esc(row.name)}" title="Remove from all">${icon("trash", 13)}</button>
         </div>
       </td>
     </tr>`).join("");
 
-  table.innerHTML = head + `<tbody>${body || `<tr><td colspan="${versions.length + 3}"><div class="empty-state"><strong>${filter ? `No server matches “${esc(filter)}”` : "No MCP servers configured anywhere"}</strong>${filter ? "Try a different filter." : "Click “Add MCP server” to wire one up everywhere (or just where you want it)."}</div></td></tr>`}</tbody>`;
+  table.innerHTML = head + `<tbody>${body || `<tr><td colspan="${versions.length + 3}"><div class="empty-state"><strong>${filter ? `No server matches “${esc(filter)}”` : "No MCP servers configured"}</strong>${filter ? "Try a different filter." : "Click “Add MCP server” to add one."}</div></td></tr>`}</tbody>`;
 
   wireMcpMatrixActions(table);
 
-  const installedSomewhere = state.mcps.filter((r) => Object.values(r.per_version).some((c) => c.state !== "missing")).length;
   const enabledCells = state.mcps.reduce((acc, r) => acc + Object.values(r.per_version).filter((c) => c.state === "enabled").length, 0);
-  $("#mcp-summary").textContent = `${state.mcps.length} server${state.mcps.length === 1 ? "" : "s"} · installed in ${installedSomewhere} of the union · ${enabledCells} enabled cell${enabledCells === 1 ? "" : "s"}`;
+  $("#mcp-summary").textContent = `${state.mcps.length} server${state.mcps.length === 1 ? "" : "s"} · ${enabledCells} enabled`;
 }
 
 function wireMcpMatrixActions(table) {
@@ -2083,7 +2081,7 @@ function wireMcpMatrixActions(table) {
       const name = btn.dataset.mcpInstallAll;
       const row = state.mcps.find((r) => r.name === name);
       const missing = state.versions.filter((v) => row?.per_version?.[v.id]?.state === "missing").map((v) => v.id);
-      if (missing.length === 0) { toast("Already installed everywhere", "info"); return; }
+      if (missing.length === 0) { toast("Already in all", "info"); return; }
       try {
         await api.installMcp(name, missing);
         toast(`${name} installed in ${missing.join(", ")}`, "ok");
@@ -2123,19 +2121,18 @@ function wireMcpMatrixActions(table) {
   );
 }
 
-function targetPickerHTML(prefix, opts = {}) {
-  const all = opts.allLabel ?? "All installations";
+function targetPickerHTML(prefix) {
   return `
     <div class="target-picker">
       <div class="target-picker-head">
         <span class="target-picker-title">Add to</span>
-        <button class="target-all" data-target-all="${esc(prefix)}">Select ${esc(all.toLowerCase())}</button>
+        <button class="target-all" data-target-all="${esc(prefix)}">Select all</button>
       </div>
       ${state.versions.map((v) => `
         <label class="target-option">
           <input type="checkbox" class="target-cb" data-prefix="${esc(prefix)}" value="${esc(v.id)}" checked />
           <span class="target-name" style="color:${vColor(v.id)}">${esc(v.id)}</span>
-          <span class="target-meta">${v.has_config ? "config ok" : "no config yet"}</span>
+          <span class="target-meta">${v.has_config ? "" : "no config"}</span>
         </label>`).join("")}
     </div>`;
 }
@@ -2155,7 +2152,7 @@ function readTargets(prefix) {
 function parseGitHubRepoUrl(value) {
   const text = String(value ?? "").trim();
   const match = text.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/.*)?$/i);
-  if (!match) throw new Error("Paste a GitHub repo link like https://github.com/owner/repo");
+  if (!match) throw new Error("Paste https://github.com/owner/repo");
   return { owner: match[1], repo: match[2] };
 }
 
@@ -2270,12 +2267,12 @@ function openAddMcpModal() {
     title: "Add MCP server",
     wide: true,
     bodyHTML: `
-      <div class="field"><label for="mcp-github">GitHub repo link (optional)</label>
-        <div style="display:flex;gap:8px;align-items:center">
+      <div class="field"><label for="mcp-github">GitHub repo</label>
+        <div style="display:flex;gap:8px;align-items:stretch">
           <input id="mcp-github" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" style="flex:1" />
           <button class="btn btn-ghost btn-sm" id="mcp-detect-github" type="button">${icon("search", 14)} Detect</button>
         </div>
-        <span class="setting-hint" id="mcp-github-note">Paste a repo link to prefill the server. Manual fields below still work.</span></div>
+        <span class="setting-hint" id="mcp-github-note">Paste repo to prefill.</span></div>
       <div class="field-row">
         <div class="field"><label for="mcp-name">Server name</label>
           <input id="mcp-name" type="text" placeholder="e.g. playwright" autocomplete="off" spellcheck="false" /></div>
@@ -2287,11 +2284,11 @@ function openAddMcpModal() {
       <div class="field" id="mcp-url-field" style="display:none"><label for="mcp-url">Server URL</label>
         <input id="mcp-url" type="text" placeholder="https://mcp.example.com/sse" spellcheck="false" /></div>
       <div class="setting-row" style="border-top:0;padding-top:0">
-        <div class="setting-label">Enabled immediately</div>
+        <div class="setting-label">Enabled</div>
         <button class="switch" id="mcp-enabled-toggle" role="switch" aria-checked="true"><span class="knob"></span></button>
       </div>
       ${targetPickerHTML("addmcp")}
-      <div class="setting-hint">A timestamped backup of every target config is created before writing. Off removes a server completely in the matrix; GitHub detection is optional and never overrides your manual edits.</div>`,
+      <div class="setting-hint">A timestamped backup is created before writing.</div>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
       {
@@ -2443,14 +2440,14 @@ function renderSkillsMatrix() {
       </td>
     </tr>`).join("");
 
-  table.innerHTML = head + `<tbody>${body || `<tr><td colspan="${versions.length + 2}"><div class="empty-state"><strong>${filter ? `No skill matches “${esc(filter)}”` : "No skills found yet"}</strong>${filter ? "Try a different filter." : "Create one and choose exactly which installation gets it."}</div></td></tr>`}</tbody>`;
+  table.innerHTML = head + `<tbody>${body || `<tr><td colspan="${versions.length + 2}"><div class="empty-state"><strong>${filter ? `No skill matches “${esc(filter)}”` : "No skills found"}</strong>${filter ? "Try a different filter." : "Create one and choose its installations."}</div></td></tr>`}</tbody>`;
 
   wireSkillsMatrixActions(table);
   renderSharedLinksCard();
 
   const locals = state.skills.reduce((acc, r) => acc + Object.values(r.per_version).filter((c) => c.state === "local").length, 0);
   const shared = state.skills.reduce((acc, r) => acc + Object.values(r.per_version).filter((c) => c.state === "shared").length, 0);
-  $("#skills-summary").textContent = `${state.skills.length} skill${state.skills.length === 1 ? "" : "s"} · ${locals} local copy${locals === 1 ? "" : "ies"} · ${shared} shared link${shared === 1 ? "" : "s"}`;
+  $("#skills-summary").textContent = `${state.skills.length} skill${state.skills.length === 1 ? "" : "s"} · ${locals} local · ${shared} shared`;
 }
 
 function firstSkillSource(row) {
@@ -2489,7 +2486,7 @@ function wireSkillsMatrixActions(table) {
       const source = firstSkillSource(row);
       const missing = state.versions.filter((v) => row?.per_version?.[v.id]?.state === "missing").map((v) => v.id);
       if (!source) { toast("No existing copy to install from", "error"); return; }
-      if (missing.length === 0) { toast("Already installed everywhere", "info"); return; }
+      if (missing.length === 0) { toast("Already in all", "info"); return; }
       try {
         await api.installSkillPath(source, missing);
         toast(`“${name}” copied into ${missing.join(", ")}`, "ok");
@@ -2514,7 +2511,7 @@ function wireSkillsMatrixActions(table) {
       const name = btn.dataset.skillRemoveLocal;
       const row = state.skills.find((r) => r.name === name);
       const local = state.versions.filter((v) => row?.per_version?.[v.id]?.state === "local").map((v) => v.id);
-      if (local.length === 0) { toast("No local copies — shared copies stay in place", "info"); return; }
+      if (local.length === 0) { toast("No local copies", "info"); return; }
       const ok = await confirmDialog({
         title: `Remove “${name}”?`,
         messageHTML: `Local copies in <strong>${esc(local.join(", "))}</strong> will be moved to the app's recycle folder (recoverable). Shared linked folders are not touched.`,
@@ -2928,10 +2925,10 @@ function paletteActions() {
     { kind: "action", title: "Go to MCP Servers", desc: "Toggle and sync servers across installations", icon: "server", group: "Navigate", run: () => goto("mcps") },
     { kind: "action", title: "Go to Skills", desc: "Local and shared skills per installation", icon: "star", group: "Navigate", run: () => goto("skills") },
     { kind: "action", title: "Go to Settings", desc: "Theme, terminal, indexing and backups", icon: "gear", group: "Navigate", run: () => goto("settings") },
-    { kind: "action", title: "Rescan folders & installations", desc: "Rebuild the folder index and re-detect PATH shims", icon: "refresh", group: "Actions", run: () => $("#btn-rescan-top")?.click() },
+    { kind: "action", title: "Rescan", desc: "Re-detect installs", icon: "refresh", group: "Actions", run: () => $("#btn-rescan-top")?.click() },
     { kind: "action", title: "Rebuild workspace file index", desc: "Re-index file and folder names for Workspace search", icon: "refresh", group: "Actions", run: () => rebuildWorkspaceIndex(true) },
     { kind: "action", title: "Add workspace folder", desc: "Add an index root and show it in the file tree", icon: "plus", group: "Actions", run: () => { goto("workspace"); return addWorkspaceRoot(); } },
-    { kind: "action", title: "Back up all configs", desc: "Timestamped copy of every opencode.json", icon: "shield", group: "Actions", run: () => backupNow() },
+    { kind: "action", title: "Back up all", desc: "Copy every opencode.json", icon: "shield", group: "Actions", run: () => backupNow() },
     { kind: "action", title: "Run health checks", desc: "Refresh the diagnostics on the Health page", icon: "activity", group: "Actions", run: () => { goto("health"); return refreshHealth(); } },
     { kind: "action", title: "New global AGENTS.md", desc: "Create shared rules for an installation", icon: "file", group: "Actions", run: () => { goto("agents"); return newGlobalAgents(); } },
     { kind: "action", title: "Add project AGENTS.md", desc: "Manage instructions for another folder", icon: "folder", group: "Actions", run: () => { goto("agents"); return addAgentsProject(); } },

@@ -93,7 +93,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
             "no-installations",
             "error",
             "No OpenCode installation detected",
-            "The app scans PATH for opencode* shims. Install OpenCode, or add the folder that contains its shim to PATH, then run the checks again.",
+            "Install OpenCode and add its shim to PATH, then recheck.",
             None,
             Some("installations"),
             Some("Open installations"),
@@ -116,7 +116,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
             "warn",
             "Installations share one config home",
             format!(
-                "{} all resolve to {}. Editing one changes the others — check the XDG / OPENCODE_* variables in their shims.",
+                "{} share {}. Editing one changes all.",
                 ids.join(", "),
                 dir
             ),
@@ -144,7 +144,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 format!("config-missing-{}", v.id),
                 "warn",
                 format!("{} has no opencode.json yet", v.id),
-                "OpenCode will use its defaults until a config file exists. Launch it once or create one from the Installations page.",
+                "Uses defaults until created.",
                 Some(&v.id),
                 Some("installations"),
                 Some("Open installation"),
@@ -178,7 +178,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 "warn",
                 format!("Missing shared skills folder in {}", v.id),
                 format!(
-                    "{} is linked from the config but no longer exists. Every skill supposed to come from it is unavailable.",
+                    "{} is missing. Linked skills unavailable.",
                     link
                 ),
                 Some(&v.id),
@@ -200,10 +200,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                     if broken.len() == 1 { "" } else { "s" },
                     v.id
                 ),
-                format!(
-                    "{}{} will not be loaded as skills until a SKILL.md is added.",
-                    shown, suffix
-                ),
+                format!("{}{} need SKILL.md.", shown, suffix),
                 Some(&v.id),
                 Some("skills"),
                 Some("Open skills"),
@@ -226,7 +223,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 "No global AGENTS.md for {}",
                 missing_agents.join(", ")
             ),
-            "A global AGENTS.md applies your shared rules to every session started from that installation. Use the AGENTS page to create one.",
+            "Create a global file on the AGENTS page.",
             None,
             Some("agents"),
             Some("Manage AGENTS.md"),
@@ -241,7 +238,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                     "warn",
                     format!("Large global AGENTS.md in {}", v.id),
                     format!(
-                        "{} is {}. Large instruction files consume context on every request — consider trimming it.",
+                        "{} is {}. Trim it.",
                         path.display(),
                         human_size(meta.len())
                     ),
@@ -259,7 +256,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 format!("root-missing-{}", sanitize_id(root)),
                 "warn",
                 "Index root is missing",
-                format!("{} no longer exists, so folders under it cannot be searched.", root),
+                format!("{} is missing. Remove it.", root),
                 None,
                 Some("projects"),
                 Some("Fix index roots"),
@@ -272,7 +269,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
             "roots-empty",
             "info",
             "No folder roots configured",
-            "Add the folders that contain your projects so the quick search has something to index.",
+            "Add project folders to index.",
             None,
             Some("projects"),
             Some("Add index root"),
@@ -282,7 +279,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
             "index-empty",
             "info",
             "Folder index has not been built yet",
-            "Run a scan once and the index is cached on disk for instant searches.",
+            "Run a scan.",
             None,
             Some("rescan-index"),
             Some("Scan folders now"),
@@ -295,7 +292,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 "info",
                 "Folder index is getting old",
                 format!(
-                    "The last scan was {} day{} ago. Refresh it to pick up new projects.",
+                    "Last scan {} day{} ago. Refresh for new projects.",
                     age / DAY,
                     if age / DAY == 1 { "" } else { "s" }
                 ),
@@ -321,7 +318,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                     missing,
                     if missing == 1 { " is" } else { "s are" }
                 ),
-                "Copy an existing definition into the installations that are missing it — or leave it as a deliberate difference.",
+                "Copy to missing installs, or ignore.",
                 None,
                 Some("mcps"),
                 Some("Open MCP matrix"),
@@ -341,7 +338,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 if backups.len() == 1 { "" } else { "s" }
             ),
             format!(
-                "{} of recoverable history. Backups are pruned automatically (30 per installation).",
+                "{} of backups. Keeps 30 per install.",
                 human_size(total)
             ),
             None,

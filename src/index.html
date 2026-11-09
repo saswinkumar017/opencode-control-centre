@@ -100,10 +100,10 @@
             <kbd class="kbd">Ctrl Shift P</kbd>
           </button>
           <div class="status-pill" id="status-pill"><span class="dot dot-ok"></span>Detecting…</div>
-          <button class="icon-btn" id="btn-rescan-top" title="Rescan folders &amp; installations">
+          <button class="icon-btn" id="btn-rescan-top" title="Rescan">
             <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>
           </button>
-          <button class="icon-btn" id="btn-backup-top" title="Back up all config files now">
+          <button class="icon-btn" id="btn-backup-top" title="Back up all">
             <svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 4.3 7.6M12 12l7.7-4.4M12 12v8.6"/></svg>
           </button>
           <button class="icon-btn" id="btn-help" title="Keyboard shortcuts (?)">
@@ -120,7 +120,7 @@
             <div class="hero-head">
               <div>
                 <h1 class="hero-title">Where do you want to <em>ship</em> today?</h1>
-                <p class="hero-sub">Browse the folder tree, or type to search every indexed file and folder. Pick a target, then launch any detected installation from the right panel.</p>
+                <p class="hero-sub">Search folders, launch any installation.</p>
               </div>
               <div class="hero-badge" id="hero-installation-count">–</div>
             </div>
@@ -128,7 +128,7 @@
             <div class="hero-search" id="hero-search-wrap">
               <svg viewBox="0 0 24 24" class="hero-search-icon"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
               <input id="hero-search" type="text" autocomplete="off" spellcheck="false"
-                     placeholder="Search indexed files &amp; folders…  ( e.g. ‘package.json’, ‘src’, ‘agents’ )" />
+                     placeholder="Search files &amp; folders…" />
               <button class="kbd-hint" id="hero-clear" title="Clear">
                 <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
               </button>
@@ -140,7 +140,7 @@
                 <div class="dash-explorer-bar">
                   <div class="dash-explorer-copy">
                     <span class="dash-explorer-title" id="dash-explorer-title">Workspace explorer</span>
-                    <span class="dash-explorer-sub" id="dash-explorer-sub">Folders load on demand · type above for indexed search</span>
+                    <span class="dash-explorer-sub" id="dash-explorer-sub">Folders load on demand · search above</span>
                   </div>
                   <div class="dash-explorer-actions">
                     <button class="btn btn-ghost btn-sm" id="dash-add-root">
@@ -174,7 +174,7 @@
               </button>
               <button class="quick-action" id="qa-backup">
                 <svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 4.3 7.6M12 12l7.7-4.4M12 12v8.6"/></svg>
-                Back up all configs
+                Back up all
               </button>
               <button class="quick-action" id="qa-rescan">
                 <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg>
@@ -215,15 +215,15 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Projects</h2>
-              <p class="page-sub">Every folder the index knows about. Pin the ones you open daily, launch any of them in any installation.</p>
+              <p class="page-sub">Indexed folders.</p>
             </div>
             <div class="page-actions">
               <div class="filter-box">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
-                <input id="projects-filter" type="text" placeholder="Filter indexed folders…" autocomplete="off" spellcheck="false" />
+                <input id="projects-filter" type="text" placeholder="Filter folders…" autocomplete="off" spellcheck="false" />
               </div>
               <button class="btn btn-primary btn-sm" id="btn-add-root">
-                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Add index folder
+                <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Add folder
               </button>
             </div>
           </div>
@@ -251,7 +251,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Workspace</h2>
-              <p class="page-sub">A normal file tree over the folders you added to the index. Open files, reveal them in Explorer, and edit any AGENTS.md in the built-in editor.</p>
+              <p class="page-sub">Browse folders and files.</p>
             </div>
             <div class="page-actions">
               <button class="btn btn-ghost" id="btn-workspace-rebuild">
@@ -285,7 +285,7 @@
               <div class="workspace-search-bar">
                 <div class="filter-box workspace-search-box">
                   <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-                  <input id="workspace-search" type="text" placeholder="Search files and folders in your workspaces..." autocomplete="off" spellcheck="false" />
+                  <input id="workspace-search" type="text" placeholder="Search workspace files and folders…" autocomplete="off" spellcheck="false" />
                 </div>
               </div>
               <div class="workspace-index-meta" id="workspace-index-meta">–</div>
@@ -298,7 +298,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Installations</h2>
-              <p class="page-sub">Detected automatically from your PATH — nothing hardcoded. Each shim’s isolated config home is found by reading the shim itself.</p>
+              <p class="page-sub">Detected from PATH.</p>
             </div>
             <div class="page-actions">
               <button class="btn btn-ghost" id="btn-rescan-versions"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.3M21 3v6h-6"/></svg> Rescan PATH</button>
@@ -313,7 +313,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">AGENTS.md</h2>
-              <p class="page-sub">Global rules for each installation and instructions for any project folder. Files are edited in place, with an automatic backup before every save.</p>
+              <p class="page-sub">Global + project files.</p>
             </div>
             <div class="page-actions">
               <button class="btn btn-ghost" id="btn-agents-backups">
@@ -336,7 +336,7 @@
               </div>
               <div class="filter-box">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
-                <input id="agents-filter" type="text" placeholder="Filter AGENTS.md files..." autocomplete="off" spellcheck="false" />
+                <input id="agents-filter" type="text" placeholder="Filter files…" autocomplete="off" spellcheck="false" />
               </div>
             </div>
             <div class="agents-list" id="agents-list"></div>
@@ -347,7 +347,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Health</h2>
-              <p class="page-sub">A quick audit of every installation: broken JSON, shared config homes, missing skill folders, stale folder indexes and configuration drift.</p>
+              <p class="page-sub">Audit configs and backups.</p>
             </div>
             <div class="page-actions">
               <button class="btn btn-ghost" id="btn-health-copy">
@@ -376,12 +376,12 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">MCP Servers</h2>
-              <p class="page-sub">One matrix, every installation. Toggle per cell — disabled servers stay configured but are turned off. Changes are written straight into each <code>opencode.json</code> (auto-backed-up first).</p>
+              <p class="page-sub">Toggle cells to add/remove servers.</p>
             </div>
             <div class="page-actions">
               <div class="filter-box">
                 <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
-                <input id="mcp-filter" type="text" placeholder="Filter MCP servers…" autocomplete="off" spellcheck="false" />
+                <input id="mcp-filter" type="text" placeholder="Filter servers…" autocomplete="off" spellcheck="false" />
               </div>
               <button class="btn btn-primary" id="btn-add-mcp"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg> Add MCP server</button>
             </div>
@@ -392,7 +392,7 @@
             </div>
             <div class="matrix-foot">
               <span id="mcp-summary">–</span>
-              <span class="matrix-hint">Missing cell → <em>+</em> installs it from another installation. Every edit creates a timestamped backup.</span>
+              <span class="matrix-hint">Missing → <em>+</em> add</span>
             </div>
           </div>
         </section>
@@ -402,7 +402,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Skills</h2>
-              <p class="page-sub">Local skills are copied per installation; <em>Shared</em> skills come from the folders linked in each config. Add or create a skill and choose exactly which installations get it.</p>
+              <p class="page-sub">Local = copied. Shared = linked.</p>
             </div>
             <div class="page-actions">
               <div class="filter-box">
@@ -419,7 +419,7 @@
             </div>
             <div class="matrix-foot">
               <span id="skills-summary">–</span>
-              <span class="matrix-hint"><span class="pill pill-local">Local</span> copied into that installation · <span class="pill pill-shared">Shared</span> linked folder, read-only per-skill · removal moves to a recoverable recycle folder.</span>
+              <span class="matrix-hint"><span class="pill pill-local">Local</span> copied · <span class="pill pill-shared">Shared</span> linked</span>
             </div>
           </div>
           <div class="card shared-links-card" id="shared-links-card"></div>
@@ -430,7 +430,7 @@
           <div class="page-head">
             <div>
               <h2 class="page-title">Settings</h2>
-              <p class="page-sub">Everything is stored locally in <code id="settings-store-path">store.json</code> — nothing leaves your machine.</p>
+              <p class="page-sub">Local only.</p>
             </div>
           </div>
 
@@ -438,11 +438,11 @@
             <div class="card settings-card">
               <div class="card-title"><svg viewBox="0 0 24 24" class="card-icon"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>Appearance</div>
               <div class="setting-row">
-                <div class="setting-label">Theme<div class="setting-hint">Follow system or pick a side</div></div>
+                <div class="setting-label">Theme<div class="setting-hint">System</div></div>
                 <div class="segmented" id="seg-theme" role="radiogroup" aria-label="Theme"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Accent<div class="setting-hint">Tint for highlights and focus</div></div>
+                <div class="setting-label">Accent<div class="setting-hint">Colour</div></div>
                 <div class="accent-dots" id="accent-dots" role="radiogroup" aria-label="Accent colour"></div>
               </div>
             </div>
@@ -450,27 +450,27 @@
             <div class="card settings-card">
               <div class="card-title"><svg viewBox="0 0 24 24" class="card-icon"><polyline points="4 17 10 11 4 15"/><line x1="12" y1="19" x2="20" y2="19"/></svg>Launch behaviour</div>
               <div class="setting-row">
-                <div class="setting-label">Default installation<div class="setting-hint">Used when you press Enter</div></div>
+                <div class="setting-label">Default installation<div class="setting-hint">Enter opens this</div></div>
                 <select class="select" id="select-default-version"></select>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Terminal<div class="setting-hint">Where sessions open</div></div>
+                <div class="setting-label">Terminal<div class="setting-hint">Shell</div></div>
                 <div class="segmented" id="seg-terminal" role="radiogroup" aria-label="Terminal"></div>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Close to tray<div class="setting-hint">The × button hides instead of quitting</div></div>
+                <div class="setting-label">Close to tray<div class="setting-hint">Tray on close</div></div>
                 <button class="switch" id="tgl-close-tray" role="switch" aria-checked="true"><span class="knob"></span></button>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Global shortcut<div class="setting-hint">Ctrl+Shift+Space toggles the window from anywhere</div></div>
+                <div class="setting-label">Global shortcut<div class="setting-hint">Toggle</div></div>
                 <button class="switch" id="tgl-shortcut" role="switch" aria-checked="true"><span class="knob"></span></button>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Recent launches<div class="setting-hint">Remember the last 40 sessions</div></div>
+                <div class="setting-label">Recent launches<div class="setting-hint">Last 40</div></div>
                 <button class="switch" id="tgl-recents" role="switch" aria-checked="true"><span class="knob"></span></button>
               </div>
               <div class="setting-row">
-                <div class="setting-label">Auto-reindex<div class="setting-hint">Refresh the folder index on start</div></div>
+                <div class="setting-label">Auto-reindex<div class="setting-hint">On launch</div></div>
                 <button class="switch" id="tgl-rebuild" role="switch" aria-checked="true"><span class="knob"></span></button>
               </div>
             </div>
@@ -488,7 +488,7 @@
             <div class="card settings-card settings-card-wide">
               <div class="card-title"><svg viewBox="0 0 24 24" class="card-icon"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 4.3 7.6M12 12l7.7-4.4M12 12v8.6"/></svg>Backups &amp; data</div>
               <div class="setting-row inline wrap">
-                <button class="btn btn-primary btn-sm" id="btn-backup-all"><svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/></svg> Back up all configs now</button>
+                <button class="btn btn-primary btn-sm" id="btn-backup-all"><svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/></svg> Back up all</button>
                 <button class="btn btn-ghost btn-sm" id="btn-open-backups">Open backups folder</button>
                 <button class="btn btn-ghost btn-sm" id="btn-open-data">Open data folder</button>
                 <button class="btn btn-ghost btn-sm" id="btn-export-settings">Export settings</button>
@@ -506,7 +506,7 @@
                   <div class="about-version" id="about-version">v –</div>
                 </div>
               </div>
-              <p class="about-note">Auto-detects every OpenCode shim on PATH, keeps each installation’s isolated config under control, and gets out of your way. Lightweight by design: no bundled runtimes, native webview, local data only.</p>
+              <p class="about-note">Auto-detects OpenCode installs. Data stays local.</p>
             </div>
           </div>
         </section>

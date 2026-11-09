@@ -21,6 +21,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Copy and alignment pass**: page subtitles are one line, helper text and
+  placeholders are shorter, status labels drop redundant words
+  (`v1.19.5 · healthy`, `isolated`, `None`), and the MCP footer no longer talks
+  about a "union". Installations metadata values, progress bars and action links
+  share fixed columns so paths, counts and buttons line up across cards; the
+  Add MCP inputs and Detect button match heights. Health and AGENTS messages
+  are one line each; Settings labels no longer wrap (`Terminal / Shell`) and
+  rows use a fixed 52px height with the control right-aligned; matrix cells,
+  Health findings and AGENTS statuses are vertically centred.
 - **Turning an MCP off now removes it completely** from that installation's
   config instead of writing a disabled stub. Disabled entries left by older
   builds are removed at startup; enabling a missing server restores the
