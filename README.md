@@ -151,7 +151,7 @@ src/
   index.html          application shell and page markup
   styles.css          design system, themes and components
   theme-init.js       pre-paint theme restore
-  assets/logo.svg     app mark (logo-1024.png is the icon generator source)
+  assets/logo.svg     app mark (also the favicon)
   js/app.js           application state, rendering and wiring
   js/api.js           typed wrapper around Tauri invoke
   js/ui.js            escaping, icons, toasts, modals, dialogs

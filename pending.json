@@ -24,11 +24,11 @@
                       "id":  3,
                       "timestamp":  "2026-11-10T15:00:00+05:30",
                       "type":  "design",
-                      "title":  "New Control Centre logo",
-                      "description":  "Redraw the app mark: keep the OpenCode terminal-prompt silhouette on the amber gradient tile and add a slider knob so the Control Centre has its own icon. Regenerate the sidebar mark, About card, favicon and all platform icons.",
+                      "title":  "App logo review - original mark kept",
+                      "description":  "Evaluated free logo makers in Chrome (logomakerr.ai, Adobe Express, Canva) and drafted a Control Centre variant of the OpenCode terminal-prompt mark. The original mark was preferred, so the app keeps it; only the build script was fixed to re-embed icons/icon.ico when the icon set changes.",
                       "status":  "completed",
                       "started_at":  "2026-11-10T15:00:00+05:30",
-                      "completed_at":  "2026-11-10T15:30:00+05:30"
+                      "completed_at":  "2026-11-10T15:45:00+05:30"
                   }
               ]
 }
