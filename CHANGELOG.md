@@ -27,6 +27,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **New app logo**: the mark keeps the OpenCode terminal-prompt silhouette
+  (amber gradient tile, `>` chevron and baseline) and adds a slider knob at the
+  end of the baseline, so the Control Centre reads as its own icon. The vector
+  source is `src/assets/logo.svg` (`logo-1024.png` feeds the icon generator);
+  the sidebar, the About card, the favicon and every platform icon in
+  `src-tauri/icons/` were regenerated from it.
 - **Copy and alignment pass**: page subtitles are one line, helper text and
   placeholders are shorter, status labels drop redundant words
   (`v1.19.5 · healthy`, `isolated`, `None`), and the MCP footer no longer talks
