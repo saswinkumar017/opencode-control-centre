@@ -9,6 +9,26 @@
                       "status":  "completed",
                       "started_at":  "2026-11-09T02:43:30+05:30",
                       "completed_at":  "2026-11-09T03:00:00+05:30"
+                  },
+                  {
+                      "id":  2,
+                      "timestamp":  "2026-11-10T00:20:00+05:30",
+                      "type":  "feature",
+                      "title":  "Create new folders from the workspace explorer",
+                      "description":  "A 'New folder' action in the Dashboard explorer bar, the Workspace header and the folder detail panel creates a folder inside the selected workspace, refreshes the tree, selects it and re-indexes search.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-10T00:20:00+05:30",
+                      "completed_at":  "2026-11-10T01:05:00+05:30"
+                  },
+                  {
+                      "id":  3,
+                      "timestamp":  "2026-11-10T15:00:00+05:30",
+                      "type":  "design",
+                      "title":  "New Control Centre logo",
+                      "description":  "Redraw the app mark: keep the OpenCode terminal-prompt silhouette on the amber gradient tile and add a slider knob so the Control Centre has its own icon. Regenerate the sidebar mark, About card, favicon and all platform icons.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-10T15:00:00+05:30",
+                      "completed_at":  "2026-11-10T15:30:00+05:30"
                   }
               ]
 }
