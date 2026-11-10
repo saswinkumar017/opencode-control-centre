@@ -18,6 +18,12 @@ All notable changes to this project are documented here. The format follows
   (`scrapling-mcp` from `pyproject.toml`).
 - Backend test covering GitHub-detected entries through the same
   `list_mcps_from_versions` path the matrix uses.
+- **Create new folders from the workspace explorer**: a "New folder" action in
+  the Dashboard explorer bar, the Workspace header and the folder detail panel
+  opens a small dialog (parent path + name, Enter to confirm), creates the
+  folder inside the selected workspace and refreshes the tree, selects it and
+  re-indexes search. The backend rejects names with illegal characters,
+  duplicates and anything outside a configured root.
 
 ### Changed
 

@@ -313,6 +313,42 @@ pub fn list_dir(path: &str, roots: &[String]) -> Result<Vec<TreeEntry>, String> 
     Ok(out)
 }
 
+fn validated_folder_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Folder name is empty".into());
+    }
+    if trimmed == "." || trimmed == ".." {
+        return Err("Folder name is invalid".into());
+    }
+    if trimmed.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+        return Err("Folder name cannot contain / \\ : * ? \" < > |".into());
+    }
+    let cleaned = trimmed.trim_end_matches([' ', '.']);
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        return Err("Folder name is invalid".into());
+    }
+    if cleaned.len() > 128 {
+        return Err("Folder name is too long".into());
+    }
+    Ok(cleaned.to_string())
+}
+
+/// Create a single new folder inside a configured workspace.
+pub fn create_folder(parent: &str, name: &str, roots: &[String]) -> Result<String, String> {
+    let folder_name = validated_folder_name(name)?;
+    let dir = ensure_within(Path::new(parent), roots)?;
+    if !dir.is_dir() {
+        return Err("Parent is not a folder".into());
+    }
+    let target = dir.join(&folder_name);
+    if target.exists() {
+        return Err("A file or folder with that name already exists".into());
+    }
+    fs::create_dir(&target).map_err(|e| format!("Could not create folder: {e}"))?;
+    Ok(display_path(&target))
+}
+
 /// Resolve `<folder>/AGENTS.md` for the in-app editor after proving the folder
 /// belongs to a configured workspace.
 pub fn agents_path(folder: &str, roots: &[String]) -> Result<String, String> {
@@ -512,6 +548,46 @@ mod tests {
 
         let outside = root.parent().unwrap().to_path_buf();
         assert!(agents_path(&outside.to_string_lossy(), &roots).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_folder_makes_a_subfolder_inside_a_root() {
+        let root = temp_dir("create");
+        let roots = vec![root.to_string_lossy().to_string()];
+        let created = create_folder(&root.to_string_lossy(), "New project", &roots).unwrap();
+        assert!(Path::new(&created).is_dir());
+        assert_eq!(Path::new(&created).file_name().unwrap(), "New project");
+        let entries = list_dir(&root.to_string_lossy(), &roots).unwrap();
+        assert!(entries.iter().any(|e| e.name == "New project" && e.kind == "dir"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_folder_rejects_bad_names_and_duplicates() {
+        let root = temp_dir("create-bad");
+        fs::create_dir_all(root.join("exists")).unwrap();
+        let roots = vec![root.to_string_lossy().to_string()];
+        let parent = root.to_string_lossy().to_string();
+        assert!(create_folder(&parent, "   ", &roots).is_err());
+        assert!(create_folder(&parent, ".", &roots).is_err());
+        assert!(create_folder(&parent, "..", &roots).is_err());
+        assert!(create_folder(&parent, "a/b", &roots).is_err());
+        assert!(create_folder(&parent, r"a\b", &roots).is_err());
+        assert!(create_folder(&parent, "a:b", &roots).is_err());
+        assert!(create_folder(&parent, "a?b", &roots).is_err());
+        assert!(create_folder(&parent, "exists", &roots).is_err());
+        assert!(!root.join("a").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_folder_rejects_paths_outside_workspaces() {
+        let root = temp_dir("create-out");
+        let outside = root.parent().unwrap().to_path_buf();
+        let roots = vec![root.to_string_lossy().to_string()];
+        let err = create_folder(&outside.to_string_lossy(), "nope", &roots).unwrap_err();
+        assert!(err.contains("outside"));
         let _ = fs::remove_dir_all(&root);
     }
 

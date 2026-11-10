@@ -414,6 +414,15 @@ fn list_workspace_dir(state: State<'_, AppState>, path: String) -> Result<Vec<wo
 }
 
 #[tauri::command]
+fn create_workspace_folder(state: State<'_, AppState>, parent: String, name: String) -> Result<String, String> {
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    workspace::create_folder(&parent, &name, &roots)
+}
+
+#[tauri::command]
 fn search_workspace(state: State<'_, AppState>, query: String, limit: Option<usize>) -> Vec<workspace::FileHit> {
     let idx = state.workspace.lock().unwrap();
     workspace::search(&idx, &query, limit.unwrap_or(80))
@@ -913,6 +922,7 @@ fn main() {
             workspace_stats,
             rebuild_workspace_index,
             list_workspace_dir,
+            create_workspace_folder,
             search_workspace,
             workspace_agents_path,
             list_mcps,

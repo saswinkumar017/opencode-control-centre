@@ -492,6 +492,7 @@ function wireDashboard() {
   );
 
   $("#dash-add-root")?.addEventListener("click", addWorkspaceRoot);
+  $("#dash-new-folder")?.addEventListener("click", () => openNewFolderModal());
   $("#dash-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
   $("#dash-tree")?.addEventListener("click", onWorkspaceTreeClick);
 
@@ -963,6 +964,7 @@ function resetWorkspaceTree() {
 function wireWorkspacePage() {
   $("#btn-workspace-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
   $("#btn-workspace-add")?.addEventListener("click", addWorkspaceRoot);
+  $("#btn-workspace-new")?.addEventListener("click", () => openNewFolderModal());
 
   const input = $("#workspace-search");
   input?.addEventListener("input", debounce(runWorkspaceSearch, 140));
@@ -1226,6 +1228,7 @@ function renderWorkspaceDetail() {
       ${isDir || isAgents
         ? `<button class="btn btn-primary btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("edit", 13)} ${isAgents ? "Edit AGENTS.md" : "Edit AGENTS.md here"}</button>`
         : `<button class="btn btn-primary btn-sm" data-ws-open="${esc(sel.path)}">${icon("external", 13)} Open file</button>`}
+      ${isDir ? `<button class="btn btn-ghost btn-sm" data-ws-new="${esc(sel.path)}">${icon("plus", 13)} New folder</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-ws-open="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("folder", 13)} Reveal</button>
       <button class="btn btn-ghost btn-sm" data-ws-copy="${esc(sel.path)}">${icon("copy", 12)} Copy path</button>
     </div>
@@ -1235,6 +1238,11 @@ function renderWorkspaceDetail() {
 }
 
 function onWorkspaceDetailClick(e) {
+  const next = e.target.closest("[data-ws-new]");
+  if (next) {
+    openNewFolderModal(next.dataset.wsNew);
+    return;
+  }
   const agents = e.target.closest("[data-ws-agents]");
   if (agents) {
     openWorkspaceAgents(agents.dataset.wsAgents);
@@ -1408,6 +1416,72 @@ async function addWorkspaceRoot() {
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
+}
+
+function newFolderParentPath(override) {
+  if (override) return override;
+  const sel = state.workspace.selected;
+  if (sel) return sel.kind === "dir" ? sel.path : wsDirname(sel.path);
+  return (state.workspace.roots ?? []).find((r) => r.exists)?.path ?? null;
+}
+
+function openNewFolderModal(overrideParent) {
+  const parent = newFolderParentPath(overrideParent);
+  if (!parent) {
+    toast("Add a workspace first", "info");
+    return;
+  }
+  openModal({
+    title: "New folder",
+    bodyHTML: `
+      <div class="setting-hint" style="font-family:var(--mono)">${esc(parent)}</div>
+      <div class="field"><label for="new-folder-name">Folder name</label>
+        <input id="new-folder-name" type="text" placeholder="e.g. my-project" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="setting-hint">Created inside the selected workspace folder.</div>`,
+    actions: [
+      { label: "Cancel", kind: "ghost" },
+      {
+        label: "Create folder", kind: "primary",
+        onClick: async () => {
+          const name = $("#new-folder-name").value.trim();
+          if (!name) throw new Error("Folder name is empty");
+          if (/[/\\:*?"<>|]/.test(name) || name === "." || name === "..") {
+            throw new Error('Folder name cannot contain / \\ : * ? " < > |');
+          }
+          const created = await api.createWorkspaceFolder(parent, name);
+          toast(`Created ${basename(created)}`, "ok");
+          const ws = state.workspace;
+          ws.loaded.delete(parent);
+          ws.expanded.add(parent);
+          await loadWorkspaceDir(parent, { render: false });
+          ws.selected = { path: created, name: basename(created), kind: "dir", size: 0, modified: 0, is_agents: false };
+          ws.entries.set(wsPathKey(created), { path: created, name: basename(created), kind: "dir", size: 0, modified: 0, is_agents: false });
+          renderWorkspacePage();
+          try {
+            const stats = await api.rebuildWorkspaceIndex();
+            state.workspace.stats = stats;
+            state.workspace.roots = stats.roots ?? [];
+            renderWorkspacePage();
+            renderWorkspaceResults();
+            renderBadges();
+          } catch (_) {
+            /* index will refresh on next rebuild */
+          }
+        },
+      },
+    ],
+  });
+  setTimeout(() => {
+    const input = $("#new-folder-name");
+    input?.focus();
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        $(".modal-foot .btn-primary")?.click();
+      }
+    });
+  }, 30);
 }
 
 /* ═══════════════ versions page ═══════════════ */

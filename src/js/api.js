@@ -37,6 +37,7 @@ export const api = {
   workspaceStats: () => invoke("workspace_stats"),
   rebuildWorkspaceIndex: () => invoke("rebuild_workspace_index"),
   listWorkspaceDir: (path) => invoke("list_workspace_dir", { path }),
+  createWorkspaceFolder: (parent, name) => invoke("create_workspace_folder", { parent, name }),
   searchWorkspace: (query, limit) => invoke("search_workspace", { query, limit: limit ?? 80 }),
   workspaceAgentsPath: (folder) => invoke("workspace_agents_path", { folder }),
 
