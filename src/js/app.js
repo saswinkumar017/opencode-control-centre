@@ -1090,12 +1090,12 @@ function renderProjectDetail() {
       : ""}
     <div class="ws-detail-actions">
       ${isDir || isAgents
-        ? `<button class="btn btn-ghost btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("edit", 13)} ${isAgents ? "Edit AGENTS.md" : "Edit AGENTS.md here"}</button>`
+        ? `<button class="btn btn-ghost btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}" title="Edit the AGENTS.md of this folder">${icon("edit", 13)} AGENTS.md</button>`
         : `<button class="btn btn-ghost btn-sm" data-ws-open="${esc(sel.path)}">${icon("external", 13)} Open file</button>`}
       ${isDir ? `<button class="btn btn-ghost btn-sm" data-ws-new="${esc(sel.path)}">${icon("plus", 13)} New folder</button>` : ""}
       <button class="btn btn-ghost btn-sm" data-ws-open="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("folder", 13)} ${isDir ? "Reveal" : "Reveal folder"}</button>
       <button class="btn btn-ghost btn-sm" data-ws-copy="${esc(sel.path)}">${icon("copy", 12)} Copy path</button>
-      ${isDir ? `<button class="btn btn-ghost btn-sm" data-shortcut="${esc(sel.path)}">${icon("desktop", 13)} Shortcut</button>` : ""}
+      ${isDir ? `<button class="btn btn-ghost btn-sm" data-shortcut="${esc(sel.path)}" title="Create a desktop shortcut">${icon("desktop", 13)} Shortcut</button>` : ""}
     </div>`;
 }
 

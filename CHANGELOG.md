@@ -34,7 +34,9 @@ All notable changes to this project are documented here. The format follows
   with `--refresh` on demand) so the list is never hardcoded, shows the model
   name, provider, context window, max output, cost and status, and can be
   filtered by provider and text. **Refresh** re-reads the catalog from
-  models.dev for the selected installation.
+  models.dev for the selected installation. The backend negotiates with the
+  CLI: 1.x installations answer `--verbose` (names, limits and costs), 2.x
+  installations reject that flag and are read again without it.
 - **UI review**: `docs/UI-REVIEW.md` documents 34 findings (alignment,
   overflow, wording, redundancy, editors); the blockers and majors are fixed
   below.
