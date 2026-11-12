@@ -48,6 +48,10 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M19 10h.01M6 13.5h.01M9.5 13.5h.01M13 13.5h.01M16.5 13.5h.01M19 13.5h.01M8 16.5h8"/>',
   download: '<path d="M12 3v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4.5 18.5h15"/>',
+  format: '<path d="M4 6h16M4 10.5h10M4 15h16M4 19.5h10"/>',
+  wrap: '<path d="M4 6h16M4 11.5h12a3 3 0 0 1 0 6h-2.5"/><path d="m16 15-2 2.5 2 2.5"/><path d="M4 21h6"/>',
+  play: '<path d="M8 5.2v13.6L19 12Z"/>',
+  terminalPlay: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/><path d="M9 12h5"/>',
 };
 
 export function icon(name, size = 16, cls = "") {

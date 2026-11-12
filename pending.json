@@ -29,6 +29,46 @@
                       "status":  "completed",
                       "started_at":  "2026-11-10T15:00:00+05:30",
                       "completed_at":  "2026-11-10T15:45:00+05:30"
+                  },
+                  {
+                      "id":  4,
+                      "timestamp":  "2026-11-11T09:00:00+05:30",
+                      "type":  "design",
+                      "title":  "Restructure pages: Dashboard launcher, Projects tree, no Workspace page",
+                      "description":  "Dashboard keeps only frequent/recent/pinned folders, the workspace explorer moved to the Projects page, the Workspace page was deleted, Settings was compacted to fit one screen and the duplicated folder lists were removed.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-11T09:00:00+05:30",
+                      "completed_at":  "2026-11-11T12:00:00+05:30"
+                  },
+                  {
+                      "id":  5,
+                      "timestamp":  "2026-11-11T09:00:00+05:30",
+                      "type":  "fix",
+                      "title":  "Editor essentials (wrap, format, validate, counter)",
+                      "description":  "Text in the AGENTS.md / skill / JSON editors no longer scrolls off to the right (soft wrap), JSON editors get a Format (2-space pretty-print), Validate and Wrap toolbar plus a live line/column counter, Tab only indents a selection and Ctrl+S saves.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-11T09:00:00+05:30",
+                      "completed_at":  "2026-11-11T12:00:00+05:30"
+                  },
+                  {
+                      "id":  6,
+                      "timestamp":  "2026-11-11T11:30:00+05:30",
+                      "type":  "review",
+                      "title":  "UI + UX reviews (docs/UI-REVIEW.md, docs/UX-REVIEW.md)",
+                      "description":  "A UI reviewer documented 34 alignment/overflow/wording/redundancy findings and a UX reviewer documented 29 launch-path findings. Every blocker, major and minor finding was fixed; both documents carry a resolution log.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-11T11:30:00+05:30",
+                      "completed_at":  "2026-11-11T14:00:00+05:30"
+                  },
+                  {
+                      "id":  7,
+                      "timestamp":  "2026-11-12T09:00:00+05:30",
+                      "type":  "feature",
+                      "title":  "Model catalog page with refresh",
+                      "description":  "New Models page reads the catalog of the selected installation via 'opencode models' (--refresh on demand) and lists provider, context, max output, cost and status with provider/text filters.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-12T09:00:00+05:30",
+                      "completed_at":  "2026-11-12T12:00:00+05:30"
                   }
               ]
 }

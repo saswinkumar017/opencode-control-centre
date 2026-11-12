@@ -18,15 +18,57 @@ All notable changes to this project are documented here. The format follows
   (`scrapling-mcp` from `pyproject.toml`).
 - Backend test covering GitHub-detected entries through the same
   `list_mcps_from_versions` path the matrix uses.
-- **Create new folders from the workspace explorer**: a "New folder" action in
-  the Dashboard explorer bar, the Workspace header and the folder detail panel
-  opens a small dialog (parent path + name, Enter to confirm), creates the
-  folder inside the selected workspace and refreshes the tree, selects it and
-  re-indexes search. The backend rejects names with illegal characters,
-  duplicates and anything outside a configured root.
+- **Create new folders from the folder tree**: a "New folder" action in the
+  Projects tree and the folder detail panel opens a small dialog (parent path +
+  name, Enter to confirm), creates the folder inside the selected root and
+  refreshes the tree, selects it and re-indexes search. The backend rejects
+  names with illegal characters, duplicates and anything outside a configured
+  root.
+- **Editor essentials in every editor**: JSON editors (raw `opencode.json`,
+  per-MCP entry) get a toolbar with **Format** (2-space pretty-print), **Validate**
+  and **Wrap**, live JSON validation in the status area, and soft wrap by
+  default so long sentences no longer scroll off to the right. Markdown
+  editors (AGENTS.md, skill body) get the same **Wrap** toggle.
+- **Model catalog page**: a new **Models** page lists what an installation can
+  actually run. It shells out to the installation itself (`opencode models`,
+  with `--refresh` on demand) so the list is never hardcoded, shows the model
+  name, provider, context window, max output, cost and status, and can be
+  filtered by provider and text. **Refresh** re-reads the catalog from
+  models.dev for the selected installation.
+- **UI review**: `docs/UI-REVIEW.md` documents 34 findings (alignment,
+  overflow, wording, redundancy, editors); the blockers and majors are fixed
+  below.
+- **UX review**: `docs/UX-REVIEW.md` documents 29 findings focused on the
+  launch path; every finding is fixed (see the resolution log in that file).
 
 ### Changed
 
+- **Launching is now one click**: every folder row in the Projects tree has a
+  ▶ button (default installation) and a ▾ button that opens an "Open in…"
+  chooser with a chip per installation, plus a ☆ to pin the folder to the
+  Dashboard. The detail panel (name, launch chips, actions) moved **above** the
+  tree, the default installation is marked on its chip, and Enter opens a folder
+  while Ctrl+Enter launches it.
+- **The tree is keyboard-usable**: `role="tree"` / `role="treeitem"` with
+  `aria-level`, `aria-expanded` and `aria-selected`, ↑/↓ navigation, and focus
+  is restored after every re-render.
+
+- **Dashboard is now a launcher**: the folder tree, the hero search and the
+  quick-action pills are gone. The page shows **Frequent**, **Recent** and
+  **Pinned** folders side by side, each launching straight into an
+  installation.
+- **Projects owns the hierarchy**: the tree that lived on the Workspace page
+  now lives on Projects next to the indexed search, with roots added from the
+  tree header and removed per root. The duplicate "Roots" card is gone.
+- **The Workspace page is removed**: its tree, its indexed file/folder search and
+  its AGENTS.md actions moved to Projects; the command palette, the keyboard
+  sheet and the `Alt+1…9` page list were updated.
+- **Settings fits one screen**: the folder-indexing card moved to Projects, the
+  About card became a one-line strip, rows are 44px and a jump bar links the
+  four cards.
+- **One control height per row**: buttons are 36px (32px small), the search box
+  36px, the status pill 34px, card-header chips 24px and icon buttons 30px, so
+  titles sit on the same baseline.
 - **Copy and alignment pass**: page subtitles are one line, helper text and
   placeholders are shorter, status labels drop redundant words
   (`v1.19.5 · healthy`, `isolated`, `None`), and the MCP footer no longer talks
@@ -34,8 +76,11 @@ All notable changes to this project are documented here. The format follows
   share fixed columns so paths, counts and buttons line up across cards; the
   Add MCP inputs and Detect button match heights. Health and AGENTS messages
   are one line each; Settings labels no longer wrap (`Terminal / Shell`) and
-  rows use a fixed 52px height with the control right-aligned; matrix cells,
+  rows use a fixed 44px height with the control right-aligned; matrix cells,
   Health findings and AGENTS statuses are vertically centred.
+- **One wording for the backup promise**: "A timestamped backup is created
+  before writing." everywhere, and the backup diff helper no longer describes a
+  side-by-side view that does not exist.
 - **Turning an MCP off now removes it completely** from that installation's
   config instead of writing a disabled stub. Disabled entries left by older
   builds are removed at startup; enabling a missing server restores the

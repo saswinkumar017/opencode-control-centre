@@ -35,8 +35,8 @@ OpenCode Control Centre solves that:
   index roots, MCP drift, AGENTS.md size and backups.
 - **AGENTS.md management** — create and edit global instruction files per
   installation and project-level files for any folder, with templates and
-  automatic backups. Files also open directly from the Workspace tree.
-- **Workspace tree and indexed file search** — a normal hierarchical tree limited
+  automatic backups. Files also open directly from the Projects tree.
+- **Folder tree and indexed file search** — a normal hierarchical tree limited
   to the folders added to the index, plus fast name search across every indexed
   file and folder.
 - **Zero hardcoded installs** — installations are discovered by scanning `PATH`
@@ -46,10 +46,10 @@ OpenCode Control Centre solves that:
 
 | Area | What you get |
 | --- | --- |
-| **Dashboard** | File-explorer folder tree over the workspace roots, fast indexed file/folder search, a launch panel for every detected installation, pinned projects, recent sessions and live stats |
-| **Projects** | Indexed folder browser, pin/unpin, per-installation launch chips, copy path, desktop shortcut generation, index-root management |
-| **Workspace** | Lazy hierarchical file tree over the added workspace roots, indexed fuzzy search across file and folder names, in-tree AGENTS.md editing, reveal/copy actions |
-| **Installations** | Auto-detected cards with a version/config status line, binary, config file, shim, launch arguments, MCP/skill usage bars and bottom-aligned actions; default selection, rename, raw JSON editor |
+| **Dashboard** | Launcher: frequent folders, recent sessions and pinned projects, each opening straight into an installation, plus live stats |
+| **Projects** | Lazy hierarchical tree over every added index root — every folder row launches directly (▶ default, ▾ pick an installation) or pins to the Dashboard — plus indexed fuzzy search across file and folder names, in-tree AGENTS.md editing, new folder, reveal/copy actions, root management |
+| **Installations** | Auto-detected cards with a version/config status line, binary, config file, shim, launch arguments, MCP/skill usage bars and bottom-aligned actions; default selection, rename, raw JSON editor with Format/Validate/Wrap |
+| **Models** | The model catalog of a chosen installation, read from `opencode models` itself — provider, context window, max output, cost and status, filterable by provider and text, with a **Refresh** button that re-reads the catalog from models.dev |
 | **AGENTS.md** | Global instruction files per installation and project-level files for any folder; create, edit, template, delete (recoverable) and browse automatic backups |
 | **Health** | Config validity, shared config homes, missing shared skill folders, local skills without `SKILL.md`, missing roots, stale index, MCP drift, AGENTS.md size and backup usage — each finding has a direct action, and the report can be copied |
 | **MCP Servers** | Matrix across installations: toggle per cell (off removes the entry from that config), copy a definition into other installations, edit raw JSON, add local/remote servers manually or from a GitHub repo link, remove |
@@ -107,7 +107,7 @@ The portable packaging script is also available:
 | `Ctrl+Shift+P` | Command palette |
 | `Enter` | Launch the selected folder in the default installation |
 | `Ctrl+1…9` | Launch the selected folder in installation 1…9 |
-| `Alt+1…9` | Jump to Dashboard, Projects, Workspace, Installations, AGENTS, Health, MCP, Skills, Settings |
+| `Alt+1…9` | Jump to Dashboard, Projects, Installations, Models, AGENTS, Health, MCP, Skills, Settings |
 | `↑` / `↓` | Move through results or palette items |
 | `?` | Keyboard shortcut sheet |
 | `Esc` | Close a dialog or the palette |
@@ -161,7 +161,8 @@ src-tauri/src/
   configf.rs          config mutations, MCP/skills, backups
   agents.rs           global and project AGENTS.md management
   indexf.rs           folder index and fuzzy search
-  workspace.rs        workspace tree and file/folder name index
+  workspace.rs        folder tree and file/folder name index
+  models.rs           model catalog read from the installation CLI
   health.rs           diagnostics engine
   launch.rs           OpenCode and terminal launching
   store.rs            local store and settings

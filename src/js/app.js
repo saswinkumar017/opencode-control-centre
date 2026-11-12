@@ -34,7 +34,8 @@ const state = {
   results: [],
   searchSel: -1,
   loading: false,
-  workspace: {
+  models: { catalog: null, versionId: null, loading: false },
+  tree: {
     stats: null,
     roots: [],
     loaded: new Map(),
@@ -57,9 +58,10 @@ async function init() {
   wireTopbar();
   wireDashboard();
   wireProjectsPage();
-  wireWorkspacePage();
+  wireProjectTree();
   wireMcpsPage();
   wireSkillsPage();
+  wireModelsPage();
   wireSettingsPage();
   wireHealthPage();
   wireAgentsPage();
@@ -98,8 +100,8 @@ async function refreshAll() {
     state.launchArgs = launchArgs;
     state.diagnostics = diagnostics;
     state.agents = agents;
-    state.workspace.stats = workspace;
-    state.workspace.roots = workspace.roots;
+    state.tree.stats = workspace;
+    state.tree.roots = workspace.roots;
 
     applyAppearance(settings.theme, settings.accent);
     renderStatusPill();
@@ -107,7 +109,7 @@ async function refreshAll() {
     renderStats();
     renderPinned();
     renderRecents();
-    renderHeroResults(stateToQuery());
+    renderFrequent();
     renderVersionCards();
     renderMcpMatrix();
     renderSkillsMatrix();
@@ -115,10 +117,10 @@ async function refreshAll() {
     renderAgents();
     renderSettings();
     renderProjects();
-    ensureWorkspaceTree()
+    ensureProjectTree()
       .then(() => {
-        renderWorkspacePage();
-        renderHeroResults(stateToQuery());
+        renderProjectTree();
+        renderProjectSearch($("#projects-search")?.value ?? "");
       })
       .catch((err) => toast(String(err?.message ?? err), "error"));
     if (!state.appInfo) {
@@ -134,12 +136,12 @@ async function refreshAll() {
 
 async function refreshIndexOnly() {
   state.indexStats = await api.indexStats();
-  state.workspace.stats = await api.workspaceStats();
-  state.workspace.roots = state.workspace.stats.roots;
+  state.tree.stats = await api.workspaceStats();
+  state.tree.roots = state.tree.stats.roots;
   renderIndexMeta();
   renderProjects();
-  renderWorkspacePage();
-  renderHeroResults(stateToQuery());
+  renderProjectTree();
+  renderProjectSearch($("#projects-search")?.value ?? "");
   renderBadges();
 }
 
@@ -162,15 +164,13 @@ async function refreshMatrixData() {
   await refreshHealth();
 }
 
-const stateToQuery = () => $("#hero-search")?.value ?? "";
-
 /* ═══════════════ navigation ═══════════════ */
 
 const PAGE_TITLES = {
   dashboard: "Dashboard",
   projects: "Projects",
-  workspace: "Workspace",
   versions: "Installations",
+  models: "Models",
   agents: "AGENTS.md",
   health: "Health",
   mcps: "MCP Servers",
@@ -182,9 +182,14 @@ function goto(page) {
   state.page = page;
   $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
-  $("#topbar-title").textContent = PAGE_TITLES[page] ?? page;
+  const heading = $(".page.active .page-title")?.textContent?.trim();
+  $("#topbar-title").textContent = heading || PAGE_TITLES[page] || page;
   if (page === "health") refreshHealth();
-  if (page === "workspace") ensureWorkspacePage();
+  if (page === "projects") ensureProjectPage();
+  if (page === "models") {
+    renderModels();
+    if (!state.models.catalog) loadModels(false);
+  }
 }
 
 function wireNav() {
@@ -211,24 +216,24 @@ function wireGlobalKeys() {
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      goto("dashboard");
-      const input = $("#hero-search");
-      input.focus();
-      input.select();
+      goto("projects");
+      const input = $("#projects-search");
+      input?.focus();
+      input?.select();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && /^[1-9]$/.test(e.key) && state.page === "dashboard") {
       const v = state.versions[Number(e.key) - 1];
-      const sel = selectedResult();
-      if (v && sel && sel.kind !== "file") {
+      const last = (state.recents ?? [])[0];
+      if (v && last) {
         e.preventDefault();
-        launchFolder(sel.path, v.id);
+        launchFolder(last.path, v.id);
       }
       return;
     }
     if (e.altKey && /^[1-9]$/.test(e.key)) {
       e.preventDefault();
-      const pages = ["dashboard", "projects", "workspace", "versions", "agents", "health", "mcps", "skills", "settings"];
+      const pages = ["dashboard", "projects", "versions", "models", "agents", "health", "mcps", "skills", "settings"];
       goto(pages[Number(e.key) - 1]);
       return;
     }
@@ -239,8 +244,8 @@ function wireGlobalKeys() {
     }
     if (!inField && e.key === "/") {
       e.preventDefault();
-      goto("dashboard");
-      $("#hero-search").focus();
+      goto("projects");
+      $("#projects-search")?.focus();
     }
   });
 }
@@ -265,8 +270,8 @@ function wireTopbar() {
       await refreshHealth();
       await refreshIndexOnly();
       resetWorkspaceTree();
-      await ensureWorkspaceTree();
-      renderHeroResults(stateToQuery());
+      await ensureProjectTree();
+      renderProjectTree();
       toast("Rescanned", "ok");
     } catch (err) {
       toast(String(err?.message ?? err), "error");
@@ -325,12 +330,6 @@ function renderBadges() {
     agentsBadge.textContent = existing > 0 ? String(existing) : "–";
   }
 
-  const workspaceBadge = $("#badge-workspace");
-  if (workspaceBadge) {
-    const total = state.workspace?.stats?.total ?? 0;
-    workspaceBadge.textContent = total > 0 ? wsCompact(total) : "–";
-  }
-
   const badge = $("#badge-health");
   if (badge) {
     const issues = state.diagnostics.filter((d) => d.severity === "error" || d.severity === "warn").length;
@@ -367,22 +366,21 @@ function renderStats() {
     statCard({ iconName: "server", value: String(state.mcps.length), label: "MCP servers", sub: `${enabledMcp} enabled` }) +
     statCard({ iconName: "zap", value: String(state.skills.length), label: "Skills", sub: `${localSkills} local · ${sharedSkills} shared` }) +
     statCard({ iconName: "star", value: String(state.pins.length), label: "Pinned projects", sub: "quick launch" });
-  $("#hero-installation-count").textContent =
-    state.versions.length === 0 ? "no installations" : `${state.versions.length} installation${state.versions.length > 1 ? "s" : ""}`;
 }
 
 function versionChipsHTML(path, compact = false) {
-  return state.versions.map((v, i) => `
-    <button class="vchip" data-launch="${esc(v.id)}" data-path="${esc(path)}" style="--vc:${vColor(v.id)}"
-            title="Open in ${esc(v.id)}${i < 9 ? `  (Ctrl+${i + 1})` : ""}">
-      <i></i>${esc(v.id)}
+  const def = defaultVersionId();
+  return state.versions.map((v) => `
+    <button class="vchip${v.id === def ? " is-default" : ""}" data-launch="${esc(v.id)}" data-path="${esc(path)}" style="--vc:${vColor(v.id)}"
+            title="Open in ${esc(v.name || v.id)}${v.id === def ? " — default" : ""}">
+      <i></i>${esc(v.name || v.id)}
     </button>`).join("");
 }
 
 function renderPinned() {
   const grid = $("#pinned-grid");
   if (state.pins.length === 0) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><strong>No pinned folders yet</strong>Star any folder in the search above — it will live here, one click from a session.</div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><strong>No pinned folders yet</strong>Pin any folder from the Projects tree (the ☆ on a row) to keep it here, one click from a session.</div>`;
     return;
   }
   grid.innerHTML = state.pins.map((p) => `
@@ -401,7 +399,7 @@ function renderPinned() {
 
 function renderRecents() {
   const list = $("#recent-list");
-  const items = state.recents.slice(0, 9);
+  const items = state.recents.slice(0, 7);
   if (items.length === 0) {
     list.innerHTML = `<div class="empty-state"><strong>Nothing launched yet</strong>Your recent sessions will appear here.</div>`;
     return;
@@ -414,7 +412,7 @@ function renderRecents() {
         <div class="recent-path" title="${esc(r.path)}">${esc(truncateMiddle(r.path, 58))}</div>
       </div>
       <span class="recent-time">${esc(timeAgo(r.at))}</span>
-      <button class="recent-again" data-launch="${esc(r.version)}" data-path="${esc(r.path)}">Again</button>
+      <button class="recent-again" data-launch="${esc(r.version)}" data-path="${esc(r.path)}" title="Open again in ${esc(r.version)}">Open</button>
     </div>`).join("");
 }
 
@@ -426,126 +424,25 @@ function debounce(fn, ms) {
 }
 
 function wireDashboard() {
-  const input = $("#hero-search");
-  const clearBtn = $("#hero-clear");
-
-  input.addEventListener("input", debounce(() => {
-    clearBtn.classList.toggle("visible", input.value.length > 0);
-    renderHeroResults(input.value);
-  }, 70));
-
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      moveSearchSelection(e.key === "ArrowDown" ? 1 : -1);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const sel = selectedResult() ?? state.results[0];
-      if (!sel) return;
-      if (sel.kind === "file") {
-        api.openPath(sel.path).catch((err) => toast(String(err?.message ?? err), "error"));
-        return;
-      }
-      const def = defaultVersionId();
-      if (def) launchFolder(sel.path, def);
-      else toast("No OpenCode installation detected on PATH", "error");
-    } else if (e.key === "Escape") {
-      input.value = "";
-      clearBtn.classList.remove("visible");
-      renderHeroResults("");
-    }
+  $("#goto-projects")?.addEventListener("click", () => goto("projects"));
+  $("#hero-search-go")?.addEventListener("click", () => {
+    goto("projects");
+    const input = $("#projects-search");
+    input?.focus();
   });
-
-  clearBtn.addEventListener("click", () => {
-    input.value = "";
-    clearBtn.classList.remove("visible");
-    renderHeroResults("");
-    input.focus();
-  });
-
-  $("#goto-projects").addEventListener("click", () => goto("projects"));
-  $("#clear-recents-btn").addEventListener("click", async () => {
+  $("#clear-recents-btn")?.addEventListener("click", async () => {
+    const ok = await confirmDialog({
+      title: "Clear launch history?",
+      messageHTML: "Frequent and Recent will be emptied.",
+      confirmLabel: "Clear history",
+      danger: true,
+    });
+    if (!ok) return;
     await api.clearRecents();
     state.recents = [];
     renderRecents();
-    toast("Recent launches cleared", "ok");
-  });
-  $("#qa-backup").addEventListener("click", backupNow);
-  $("#qa-rescan").addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    b.classList.add("spinning");
-    try {
-      await api.rebuildIndex();
-      await api.rebuildWorkspaceIndex();
-      await refreshVersions();
-      await refreshIndexOnly();
-      resetWorkspaceTree();
-      await ensureWorkspaceTree();
-      renderHeroResults(stateToQuery());
-      toast("Folder and workspace indexes rebuilt", "ok");
-    } finally {
-      b.classList.remove("spinning");
-    }
-  });
-  $("#qa-shared-skills").addEventListener("click", () =>
-    api.openSharedSkillsDir().catch((err) => toast(String(err?.message ?? err), "error"))
-  );
-
-  $("#dash-add-root")?.addEventListener("click", addWorkspaceRoot);
-  $("#dash-new-folder")?.addEventListener("click", () => openNewFolderModal());
-  $("#dash-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
-  $("#dash-tree")?.addEventListener("click", onWorkspaceTreeClick);
-
-  $("#dash-versions")?.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-dash-launch]");
-    if (!btn || btn.disabled) return;
-    const folder = dashboardFolderPath();
-    if (!folder) {
-      toast("Pick a folder first", "info");
-      return;
-    }
-    launchFolder(folder, btn.dataset.dashLaunch);
-  });
-
-  $("#dash-reveal")?.addEventListener("click", () => {
-    const folder = dashboardFolderPath();
-    if (!folder) {
-      toast("Pick a folder first", "info");
-      return;
-    }
-    api.openPath(folder).catch((err) => toast(String(err?.message ?? err), "error"));
-  });
-
-  $("#dash-copy")?.addEventListener("click", () => {
-    const sel = state.workspace.selected;
-    if (!sel) {
-      toast("Nothing selected", "info");
-      return;
-    }
-    copyText(sel.path).then((ok) => toast(ok ? "Path copied" : "Copy failed", ok ? "ok" : "error"));
-  });
-
-  $("#search-results")?.addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
-    const row = e.target.closest(".result-row");
-    if (!row) return;
-    const hit = state.results[Number(row.dataset.index)];
-    if (!hit) return;
-    state.searchSel = Number(row.dataset.index);
-    activateDashboardHit(hit);
-  });
-
-  $("#search-results")?.addEventListener("dblclick", (e) => {
-    const row = e.target.closest(".result-row");
-    if (!row) return;
-    const hit = state.results[Number(row.dataset.index)];
-    if (!hit) return;
-    if (hit.kind === "file") {
-      api.openPath(hit.path).catch((err) => toast(String(err?.message ?? err), "error"));
-      return;
-    }
-    const def = defaultVersionId();
-    if (def) launchFolder(hit.path, def);
+    renderFrequent();
+    toast("History cleared", "ok");
   });
 
   // delegated clicks for results + pinned + recents
@@ -561,7 +458,7 @@ function onDelegatedAction(e) {
     launchFolder(t.dataset.path, t.dataset.launch);
   } else if (t.dataset.unpin) {
     e.stopPropagation();
-    api.removePin(t.dataset.unpin).then((pins) => { state.pins = pins; renderPinned(); renderBadges(); renderHeroResults(stateToQuery()); toast("Unpinned", "ok"); });
+    api.removePin(t.dataset.unpin).then((pins) => { state.pins = pins; renderPinned(); renderBadges(); toast("Unpinned", "ok"); });
   } else if (t.dataset.explorer) {
     e.stopPropagation();
     api.openPath(t.dataset.explorer).catch((err) => toast(String(err), "error"));
@@ -594,59 +491,24 @@ async function togglePin(path) {
       toast("Pinned", "ok");
     }
     renderPinned();
-    renderHeroResults(stateToQuery());
-    if (state.page === "projects") renderProjects();
+    renderFrequent();
+    if (state.page === "projects") {
+      renderProjects();
+      renderProjectTree();
+    }
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
-}
-
-function selectedResult() {
-  return state.searchSel >= 0 ? state.results[state.searchSel] : (state.results.length === 1 ? state.results[0] : null);
 }
 
 function defaultVersionId() {
   return state.versions.find((v) => v.is_default)?.id ?? state.versions[0]?.id ?? null;
 }
 
-function dashboardFolderPath() {
-  const sel = state.workspace.selected;
+function selectedProjectPath() {
+  const sel = state.tree.selected;
   if (!sel) return null;
   return sel.kind === "dir" ? sel.path : wsDirname(sel.path);
-}
-
-function activateDashboardHit(hit) {
-  state.workspace.selected = {
-    path: hit.path,
-    name: hit.name,
-    kind: hit.kind === "dir" ? "dir" : "file",
-    size: hit.size ?? 0,
-    modified: hit.modified ?? 0,
-    is_agents: Boolean(hit.is_agents),
-  };
-  renderWorkspacePage();
-  $$(".result-row", $("#search-results")).forEach((row, i) =>
-    row.classList.toggle("active", i === state.searchSel)
-  );
-}
-
-function moveSearchSelection(delta) {
-  if (state.results.length === 0) return;
-  state.searchSel = (state.searchSel + delta + state.results.length) % state.results.length;
-  const hit = state.results[state.searchSel];
-  if (hit) activateDashboardHit(hit);
-  $$(".result-row", $("#search-results")).forEach((row, i) =>
-    row.classList.toggle("active", i === state.searchSel)
-  );
-  const active = $(".result-row.active", $("#search-results"));
-  active?.scrollIntoView({ block: "nearest" });
-}
-
-function renderDashboardExplorer() {
-  const count = $("#dash-version-count");
-  if (count) count.textContent = String(state.versions.length);
-  renderWorkspaceTrees();
-  renderDashboardLaunchPanel();
 }
 
 function versionLabel(v) {
@@ -657,103 +519,101 @@ function versionLabel(v) {
   return "detected";
 }
 
-function renderDashboardLaunchPanel() {
-  const sel = state.workspace.selected;
-  const folder = dashboardFolderPath();
-  const selHost = $("#dash-selected");
-  if (selHost) {
-    selHost.innerHTML = sel
-      ? `<div class="dash-selected-icon">${icon(sel.kind === "dir" ? "folderOpen" : "file", 16)}</div>
-         <div class="dash-selected-copy">
-           <div class="dash-selected-name">${esc(sel.kind === "dir" ? sel.name : `${sel.name}`)}</div>
-           <div class="dash-selected-path" title="${esc(sel.path)}">${esc(truncateMiddle(sel.path, 58))}</div>
-         </div>`
-      : `<div class="dash-selected-empty">Select a folder in the tree or a search result, then launch any installation here.</div>`;
+/* Frequently used folders, derived from the launch history. */
+function frequentFolders() {
+  const map = new Map();
+  for (const r of state.recents ?? []) {
+    const key = r.path.toLowerCase();
+    const hit = map.get(key);
+    if (hit) {
+      hit.count += 1;
+      hit.at = r.at;
+      hit.version = r.version;
+    } else {
+      map.set(key, { path: r.path, label: basename(r.path), count: 1, at: r.at, version: r.version });
+    }
   }
-
-  const host = $("#dash-versions");
-  if (!host) return;
-  if (state.versions.length === 0) {
-    host.innerHTML = `<div class="dash-panel-empty">No OpenCode installation detected on PATH.</div>`;
-    return;
-  }
-
-  host.innerHTML = state.versions.map((v, i) => `
-    <button class="dash-version" data-dash-launch="${esc(v.id)}" style="--vc:${vColor(v.id)}"
-            ${folder ? "" : "disabled"} title="${folder ? `Launch ${esc(v.id)}` : "Pick folder first"}">
-      <i></i>
-      <span class="dash-version-copy">
-        <span class="dash-version-name">${esc(v.id)}</span>
-        <span class="dash-version-meta">${v.is_default ? "default" : esc(versionLabel(v))}</span>
-      </span>
-      ${i < 9 ? `<kbd class="kbd dash-version-key">Ctrl ${i + 1}</kbd>` : ""}
-    </button>`).join("");
+  return [...map.values()].sort((a, b) => b.count - a.count || b.at - a.at);
 }
 
-let heroSearchSeq = 0;
+function renderFrequent() {
+  const host = $("#frequent-list");
+  if (!host) return;
+  const all = frequentFolders();
+  const items = all.slice(0, 4);
+  const chip = $("#frequent-count");
+  if (chip) chip.textContent = all.length ? `${all.length} tracked` : "0";
+  if (!items.length) {
+    host.innerHTML = `<div class="empty-state"><strong>No history yet</strong>Folders you launch show up here.</div>`;
+    return;
+  }
+  host.innerHTML = items.map((f) => `
+    <div class="recent-row">
+      <span class="recent-dot" style="background:${vColor(f.version)}"></span>
+      <div style="min-width:0">
+        <div class="recent-name" title="${esc(f.path)}">${esc(f.label)}</div>
+        <div class="recent-path" title="${esc(f.path)}">${esc(truncateMiddle(f.path, 58))}</div>
+      </div>
+      <span class="recent-time">${f.count}×</span>
+      <button class="recent-again" data-launch="${esc(f.version)}" data-path="${esc(f.path)}" title="Open again in ${esc(f.version)}">Open</button>
+    </div>`).join("");
+}
 
-async function renderHeroResults(query) {
-  const container = $("#search-results");
-  const tree = $("#dash-tree");
-  const title = $("#dash-explorer-title");
-  const sub = $("#dash-explorer-sub");
+let projectSearchSeq = 0;
+const SEARCH_LIMIT = 80;
+
+async function renderProjectSearch(query) {
+  const container = $("#projects-results");
+  if (!container) return;
   const q = String(query ?? "").trim();
 
   if (!q) {
-    heroSearchSeq++;
+    projectSearchSeq++;
     state.results = [];
     state.searchSel = -1;
-    if (container) {
-      container.innerHTML = "";
-      container.classList.add("is-hidden");
-    }
-    tree?.classList.remove("is-hidden");
-    if (title) title.textContent = "Workspace explorer";
-    if (sub) sub.textContent = "Folders load on demand · search above";
-    renderDashboardExplorer();
+    const stats = state.tree.stats;
+    container.innerHTML = `
+      <div class="empty-state ws-search-empty">
+        <strong>${wsCompact(stats?.total ?? 0)} indexed entries</strong>
+        Type a folder or file name. Matches open in the tree.
+      </div>`;
     return;
   }
 
-  tree?.classList.add("is-hidden");
-  container?.classList.remove("is-hidden");
-  if (title) title.textContent = `Search “${q}”`;
-  if (sub) sub.textContent = "Searching indexed file and folder names…";
-
-  const seq = ++heroSearchSeq;
+  const seq = ++projectSearchSeq;
   try {
-    const hits = await api.searchWorkspace(q, 80);
-    if (seq !== heroSearchSeq) return;
+    const hits = await api.searchWorkspace(q, SEARCH_LIMIT);
+    if (seq !== projectSearchSeq) return;
     state.results = hits;
   } catch (err) {
-    if (seq !== heroSearchSeq) return;
+    if (seq !== projectSearchSeq) return;
     state.results = [];
   }
   state.searchSel = -1;
 
-  if (sub) {
-    sub.textContent = `${state.results.length} match${state.results.length === 1 ? "" : "es"} across indexed workspaces`;
-  }
-
-  if (state.results.length === 0) {
-    container.innerHTML = `<div class="empty-state dash-search-empty"><strong>No matches for “${esc(q)}”</strong>Only names inside the added workspace roots are indexed. Add a folder or rebuild the index above.</div>`;
+  if (!state.results.length) {
+    container.innerHTML = `<div class="empty-state ws-search-empty"><strong>No matches</strong>Nothing indexed matches “${esc(q)}”.</div>`;
     return;
   }
 
-  container.innerHTML = state.results.map((r, i) => {
+  container.innerHTML = state.results.map((r) => {
     const isDir = r.kind === "dir";
     return `
-      <div class="result-row" role="option" data-index="${i}">
-        <div class="result-icon">${icon(isDir ? "folder" : r.is_agents ? "fileText" : wsFileIcon(r), 17)}</div>
-        <div style="min-width:0">
-          <div class="result-name">${esc(r.name)} <span class="folder-kind ${isDir ? "project" : "file"}">${isDir ? "folder" : "file"}</span></div>
-          <div class="result-path" title="${esc(r.path)}">${esc(basename(r.root || ""))} · ${esc(truncateMiddle(r.rel, 78))}</div>
-        </div>
-        <div class="result-meta">
-          ${isDir ? `<div class="vchips">${versionChipsHTML(r.path, true)}</div>` : ""}
-          <button class="mini-btn" data-explorer="${esc(r.path)}" title="Reveal in Explorer">${icon("folder", 13)}</button>
-        </div>
-      </div>`;
+      <button class="ws-result" data-ws-hit="${esc(r.path)}">
+        <span class="ws-result-icon">${icon(isDir ? "folder" : r.is_agents ? "fileText" : wsFileIcon(r), 15)}</span>
+        <span class="ws-result-copy">
+          <span class="ws-result-name">${esc(r.name)}${r.is_agents ? `<span class="ws-tag ws-tag-agents">AGENTS.md</span>` : ""}</span>
+          <span class="ws-result-path" title="${esc(r.path)}">${esc(basename(r.root || ""))}${r.rel ? ` · ${esc(truncateMiddle(r.rel, 68))}` : ""}</span>
+        </span>
+        <span class="ws-result-kind">${isDir ? "folder" : "file"}</span>
+      </button>`;
   }).join("");
+
+  if (state.results.length >= SEARCH_LIMIT) {
+    const total = state.indexStats?.total ?? state.tree.stats?.total ?? 0;
+    container.insertAdjacentHTML("beforeend",
+      `<div class="list-cap">Showing the first ${SEARCH_LIMIT} of ${total.toLocaleString()} — refine your search.</div>`);
+  }
 }
 
 async function launchFolder(path, versionId) {
@@ -762,6 +622,7 @@ async function launchFolder(path, versionId) {
     toast(`Opening ${basename(path)} in ${versionId}`, "ok");
     state.recents = await api.listRecents();
     renderRecents();
+    renderFrequent();
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
@@ -785,17 +646,8 @@ function effectiveRoots() {
 }
 
 function wireProjectsPage() {
-  $("#projects-filter").addEventListener("input", debounce(renderProjects, 70));
-  $("#btn-add-root").addEventListener("click", addScanRoot);
-  $("#btn-rescan-roots").addEventListener("click", async () => {
-    const b = $("#btn-rescan-roots");
-    b.classList.add("spinning");
-    try {
-      await api.rebuildIndex();
-      await refreshIndexOnly();
-      toast("Folder index rebuilt", "ok");
-    } finally { b.classList.remove("spinning"); }
-  });
+  $("#btn-tree-add-root")?.addEventListener("click", addIndexRoot);
+  $("#btn-projects-rebuild").addEventListener("click", () => rebuildWorkspaceIndex(true));
 }
 
 function renderIndexMeta() {
@@ -803,52 +655,8 @@ function renderIndexMeta() {
   const text = s
     ? `${s.total.toLocaleString()} folders · ${s.projects.toLocaleString()} projects · indexed ${s.built_at ? timeAgo(s.built_at) : "never"}`
     : "–";
-  const a = $("#index-meta");
-  const b = $("#settings-index-meta");
-  if (a) a.textContent = text;
-  if (b) b.textContent = text;
-  const chip = $("#folders-count");
-  if (chip) chip.textContent = String(s?.total ?? 0);
-}
-
-function renderRootsList(containerId) {
-  const host = $(containerId);
-  if (!host) return;
-  const roots = state.indexStats?.roots ?? [];
-  if (roots.length === 0) {
-    host.innerHTML = `<div class="empty-state"><strong>No roots configured</strong>Add folders that contain your projects — the indexer skips node_modules, .git and build output automatically.</div>`;
-    return;
-  }
-  host.innerHTML = roots.map((r) => `
-    <div class="root-row" title="${esc(r.path)}">
-      ${icon("folder", 15)}
-      <span class="root-path">${esc(r.path)}</span>
-      ${r.exists ? "" : '<span class="root-missing">missing</span>'}
-      <button class="mini-btn danger" data-remove-root="${esc(r.path)}" title="Remove from index">${icon("x", 12)}</button>
-    </div>`).join("");
-}
-
-async function addScanRoot() {
-  const picked = await pickFolder("Add a folder to the search index");
-  if (!picked) return;
-  const current = effectiveRoots();
-  if (current.some((p) => p.toLowerCase() === picked.toLowerCase())) {
-    toast("That root is already indexed", "info");
-    return;
-  }
-  try {
-    await api.updateSettings({ scan_roots: [...current, picked] });
-    state.settings = await api.getSettings();
-    toast("Indexing new root…", "info");
-    await api.rebuildIndex();
-    await api.rebuildWorkspaceIndex();
-    await refreshIndexOnly();
-    resetWorkspaceTree();
-    renderSettings();
-    toast("Root added and indexed", "ok");
-  } catch (err) {
-    toast(String(err?.message ?? err), "error");
-  }
+  const a = $("#projects-index-meta");
+  if (a) a.dataset.folderIndex = text;
 }
 
 async function removeRoot(path) {
@@ -876,39 +684,9 @@ async function removeRoot(path) {
 
 function renderProjects() {
   renderIndexMeta();
-  renderRootsList("#roots-list");
-  renderRootsList("#settings-roots");
-
-  const host = $("#projects-list");
-  const query = ($("#projects-filter")?.value ?? "").trim().toLowerCase();
-  const pinnedSet = new Set(state.pins.map((p) => p.path.toLowerCase()));
-
-  api.searchFolders(query, 80).then((hits) => {
-    if (!hits.length) {
-      host.innerHTML = `<div class="empty-state"><strong>Nothing matches</strong>Try a different filter, or add more index roots.</div>`;
-      return;
-    }
-    host.innerHTML = hits.map((h) => `
-      <div class="folder-row" data-path="${esc(h.path)}">
-        <div class="result-icon" style="width:30px;height:30px;border-radius:8px">${icon(h.kind === "project" ? "project" : "folder", 15)}</div>
-        <div style="min-width:0">
-          <div class="result-name" style="font-size:12px">${esc(h.name)}</div>
-          <div class="result-path" title="${esc(h.path)}">${esc(truncateMiddle(h.path, 70))}</div>
-        </div>
-        <div class="result-meta">
-          <button class="chip-star ${pinnedSet.has(h.path.toLowerCase()) || h.pinned ? "pinned" : ""}" data-pin="${esc(h.path)}" title="Pin / unpin">${icon("star", 13)}</button>
-          ${versionChipsHTML(h.path)}
-          <button class="mini-btn" data-explorer="${esc(h.path)}" title="Open in Explorer">${icon("folder", 13)}</button>
-          <button class="mini-btn" data-copy="${esc(h.path)}" title="Copy path">${icon("copy", 12)}</button>
-          <button class="mini-btn" data-shortcut="${esc(h.path)}" title="Create desktop shortcut">${icon("desktop", 13)}</button>
-        </div>
-      </div>`).join("");
-  }).catch((err) => {
-    host.innerHTML = `<div class="empty-state">Search failed: ${esc(String(err))}</div>`;
-  });
 }
 
-/* ═══════════════ workspace page ═══════════════ */
+/* ═══════════════ project tree ═══════════════ */
 
 const WS_CODE_EXT = new Set([
   "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt", "kts", "c", "h",
@@ -947,11 +725,11 @@ function wsDirname(path) {
 }
 
 function wsIsSelected(path) {
-  return wsPathKey(state.workspace.selected?.path) === wsPathKey(path);
+  return wsPathKey(state.tree.selected?.path) === wsPathKey(path);
 }
 
 function resetWorkspaceTree() {
-  const ws = state.workspace;
+  const ws = state.tree;
   ws.loaded.clear();
   ws.expanded.clear();
   ws.loading.clear();
@@ -961,21 +739,71 @@ function resetWorkspaceTree() {
   ws.started = false;
 }
 
-function wireWorkspacePage() {
-  $("#btn-workspace-rebuild")?.addEventListener("click", () => rebuildWorkspaceIndex(true));
-  $("#btn-workspace-add")?.addEventListener("click", addWorkspaceRoot);
-  $("#btn-workspace-new")?.addEventListener("click", () => openNewFolderModal());
+function wireProjectTree() {
+  const input = $("#projects-search");
+  input?.addEventListener("input", debounce(() => renderProjectSearch(input.value), 160));
 
-  const input = $("#workspace-search");
-  input?.addEventListener("input", debounce(runWorkspaceSearch, 140));
-
-  $("#workspace-tree")?.addEventListener("click", onWorkspaceTreeClick);
-  $("#workspace-results")?.addEventListener("click", onWorkspaceResultsClick);
-  $("#workspace-detail")?.addEventListener("click", onWorkspaceDetailClick);
+  const tree = $("#projects-tree");
+  tree?.addEventListener("click", onProjectTreeClick);
+  tree?.addEventListener("click", (e) => {
+    const menu = e.target.closest("[data-ws-launch-menu]");
+    if (menu) {
+      e.stopPropagation();
+      openLaunchChooser(menu.dataset.wsLaunchMenu);
+      return;
+    }
+    const btn = e.target.closest("[data-ws-launch]");
+    if (!btn) return;
+    e.stopPropagation();
+    launchFolder(btn.dataset.wsPath, btn.dataset.wsLaunch);
+  });
+  tree?.addEventListener("keydown", (e) => {
+    const row = e.target.closest("[data-ws-dir]");
+    if (!row) return;
+    // Enter toggles the folder (like every file tree); Ctrl+Enter launches it.
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      const version = defaultVersionId();
+      if (version) launchFolder(row.dataset.wsDir, version);
+    }
+  });
+  tree?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = $$("#projects-tree .ws-row");
+    if (!rows.length) return;
+    const current = rows.indexOf(document.activeElement);
+    if (current < 0) return;
+    e.preventDefault();
+    const next = rows[(current + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
+    next?.focus();
+  });
+  $("#projects-results")?.addEventListener("click", onProjectResultsClick);
+  $("#projects-results")?.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = $$("#projects-results .ws-result");
+    if (!items.length) return;
+    e.preventDefault();
+    const current = items.indexOf(document.activeElement);
+    const next = items[(current + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+    next?.focus();
+  });
+  $("#projects-detail")?.addEventListener("click", onProjectDetailClick);
 }
 
-async function ensureWorkspaceTree() {
-  const ws = state.workspace;
+/* "Open in …" chooser: pick the installation for one folder. */
+function openLaunchChooser(path) {
+  if (!state.versions.length) { toast("No installation detected", "error"); return; }
+  openModal({
+    title: `Open ${basename(path)} in…`,
+    bodyHTML: `
+      <div class="setting-hint" style="font-family:var(--mono)">${esc(path)}</div>
+      <div class="vchips launch-chooser">${versionChipsHTML(path)}</div>`,
+    actions: [{ label: "Cancel", kind: "ghost" }],
+  });
+}
+
+async function ensureProjectTree() {
+  const ws = state.tree;
   if (ws.started) return;
   ws.started = true;
   if (!ws.stats) await loadWorkspaceStats();
@@ -996,24 +824,24 @@ async function ensureWorkspaceTree() {
   }
 }
 
-async function ensureWorkspacePage() {
-  await ensureWorkspaceTree();
-  renderWorkspacePage();
-  renderWorkspaceResults();
+async function ensureProjectPage() {
+  await ensureProjectTree();
+  renderProjectTree();
+  renderProjectSearch($("#projects-search")?.value ?? "");
 }
 
 async function loadWorkspaceStats() {
   try {
     const stats = await api.workspaceStats();
-    state.workspace.stats = stats;
-    state.workspace.roots = stats.roots ?? [];
+    state.tree.stats = stats;
+    state.tree.roots = stats.roots ?? [];
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
 }
 
 async function loadWorkspaceRootLevels() {
-  const ws = state.workspace;
+  const ws = state.tree;
   const roots = (ws.roots ?? []).filter((r) => r.exists);
   await Promise.all(roots.map(async (root) => {
     ws.expanded.add(root.path);
@@ -1021,74 +849,103 @@ async function loadWorkspaceRootLevels() {
   }));
 }
 
-function renderWorkspacePage() {
-  const ws = state.workspace;
+function renderProjectTree() {
+  const ws = state.tree;
   const stats = ws.stats;
+  // Keep the keyboard focus on the same row across re-renders.
+  const active = document.activeElement;
+  const focusKey = active?.closest?.("[data-ws-dir],[data-ws-file]")?.dataset?.wsDir
+    ?? active?.closest?.("[data-ws-file]")?.dataset?.wsFile;
 
-  const count = $("#workspace-root-count");
-  if (count) count.textContent = String(ws.roots.length);
-  const badge = $("#badge-workspace");
-  if (badge) badge.textContent = stats?.total ? wsCompact(stats.total) : "–";
+  const count = $("#projects-root-count");
+  if (count) count.textContent = `${ws.roots.length} root${ws.roots.length === 1 ? "" : "s"}`;
 
-  const chip = $("#workspace-index-chip");
+  const chip = $("#projects-index-chip");
   if (chip) {
     chip.textContent = stats?.built_at ? "indexed" : "not indexed";
     chip.classList.toggle("chip-ok", Boolean(stats?.built_at && !stats?.truncated));
     chip.classList.toggle("chip-warn", Boolean(stats?.truncated));
   }
 
-  const meta = $("#workspace-index-meta");
+  const meta = $("#projects-index-meta");
   if (meta) {
     meta.textContent = stats
       ? `${(stats.files ?? 0).toLocaleString()} files · ${(stats.folders ?? 0).toLocaleString()} folders · indexed ${stats.built_at ? timeAgo(stats.built_at) : "never"}${stats.truncated ? " · capped" : ""}`
       : "–";
   }
 
-  renderWorkspaceTrees();
-  renderWorkspaceDetail();
-  renderDashboardExplorer();
+  renderProjectTreeHost();
+  renderProjectDetail();
+
+  if (focusKey) {
+    const again = $$("#projects-tree [data-ws-dir],[data-ws-file]")
+      .find((el) => (el.dataset.wsDir ?? el.dataset.wsFile) === focusKey);
+    again?.focus();
+  }
 }
 
-function workspaceTreeHTML() {
-  const ws = state.workspace;
+function projectTreeHTML() {
+  const ws = state.tree;
   if (ws.roots.length === 0) {
     return `
       <div class="empty-state ws-empty">
-        <strong>No workspaces yet</strong>
-        Add a folder to the index and it appears here as a normal file tree. Search covers every file and folder inside it.
+        <strong>No folders yet</strong>
+        Use “Add root” to choose a folder to browse and launch.
       </div>`;
   }
   return ws.roots.map((root) => wsRootHTML(root)).join("");
 }
 
-function renderWorkspaceTrees() {
-  const html = workspaceTreeHTML();
-  for (const id of ["#workspace-tree", "#dash-tree"]) {
-    const host = $(id);
-    if (host) host.innerHTML = html;
-  }
+function renderProjectTreeHost() {
+  const host = $("#projects-tree");
+  if (host) host.innerHTML = projectTreeHTML();
 }
 
 function wsRootHTML(root) {
-  const ws = state.workspace;
+  const ws = state.tree;
   const open = ws.expanded.has(root.path);
   const selected = wsIsSelected(root.path) ? " is-selected" : "";
   const entries = ws.loaded.get(root.path);
   return `
     <div class="ws-node ws-root-node">
-      <button class="ws-row ws-root-row${selected}" data-ws-dir="${esc(root.path)}" data-depth="0" title="${esc(root.path)}">
+      <button class="ws-row ws-root-row${selected}" data-ws-dir="${esc(root.path)}" data-depth="0"
+              role="treeitem" aria-level="1" aria-expanded="${open}" aria-selected="${Boolean(selected)}"
+              title="${esc(root.path)}">
         <span class="ws-chevron${open ? " open" : ""}">${icon("chevron", 12)}</span>
         <span class="ws-icon">${icon(open ? "folderOpen" : "folder", 15)}</span>
         <span class="ws-name">${esc(root.name)}</span>
         ${root.exists ? "" : `<span class="ws-tag ws-tag-missing">missing</span>`}
         <span class="ws-count">${entries ? entries.length : ""}</span>
       </button>
+      ${wsRowActions(root.path)}
+      <button class="ws-root-remove" data-remove-root="${esc(root.path)}" title="Remove root from the index">${icon("x", 12)}</button>
       <div class="ws-children">${open ? wsChildrenHTML(root.path, entries, 1) : ""}</div>
     </div>`;
 }
 
+/* One-click launch for every folder row, plus a chooser for a specific
+   installation, so a folder never has to be selected and scrolled to. */
+function wsRowActions(path) {
+  const def = defaultVersionId();
+  if (!def) return "";
+  return `
+    <span class="ws-row-launch">
+      <button class="ws-row-launch-btn is-play" data-ws-launch="${esc(def)}" data-ws-path="${esc(path)}"
+              title="Open in ${esc(def)}">${icon("play", 12)}</button>
+      <button class="ws-row-launch-btn" data-ws-launch-menu="${esc(path)}" title="Open in another installation">${icon("chevron", 12)}</button>
+    </span>
+    ${wsPinButton(path)}`;
+}
+
+function wsPinButton(path) {
+  const on = state.pins.some((p) => p.path.toLowerCase() === path.toLowerCase());
+  return `<button class="ws-row-pin${on ? " pinned" : ""}" data-pin="${esc(path)}"
+            aria-pressed="${on}" aria-label="${on ? "Unpin" : "Pin"} folder"
+            title="${on ? "Unpin" : "Pin to Dashboard"}">${icon(on ? "starFilled" : "star", 13)}</button>`;
+}
+
 function wsChildrenHTML(dir, entries, depth) {
-  const ws = state.workspace;
+  const ws = state.tree;
   if (ws.loading.has(dir)) {
     return `<div class="ws-loading" style="--depth:${depth}">Loading…</div>`;
   }
@@ -1100,7 +957,7 @@ function wsChildrenHTML(dir, entries, depth) {
 }
 
 function wsEntryHTML(entry, depth) {
-  const ws = state.workspace;
+  const ws = state.tree;
   const pad = `--depth:${depth}`;
   if (entry.kind === "dir") {
     const open = ws.expanded.has(entry.path);
@@ -1108,11 +965,14 @@ function wsEntryHTML(entry, depth) {
     const children = ws.loaded.get(entry.path);
     return `
       <div class="ws-node">
-        <button class="ws-row${selected}" data-ws-dir="${esc(entry.path)}" data-depth="${depth}" style="${pad}" title="${esc(entry.path)}">
+        <button class="ws-row${selected}" data-ws-dir="${esc(entry.path)}" data-depth="${depth}" style="${pad}"
+                role="treeitem" aria-level="${depth + 1}" aria-expanded="${open}" aria-selected="${Boolean(selected)}"
+                title="${esc(entry.path)}">
           <span class="ws-chevron${open ? " open" : ""}">${icon("chevron", 12)}</span>
           <span class="ws-icon">${icon(open ? "folderOpen" : "folder", 14)}</span>
           <span class="ws-name">${esc(entry.name)}</span>
         </button>
+        ${wsRowActions(entry.path)}
         <div class="ws-children">${open ? wsChildrenHTML(entry.path, children, depth + 1) : ""}</div>
       </div>`;
   }
@@ -1122,15 +982,15 @@ function wsEntryHTML(entry, depth) {
       <span class="ws-chevron ws-chevron-empty"></span>
       <span class="ws-icon">${icon(entry.is_agents ? "fileText" : wsFileIcon(entry), 14)}</span>
       <span class="ws-name">${esc(entry.name)}</span>
-      ${entry.is_agents ? `<span class="ws-tag ws-tag-agents">edit</span>` : ""}
+      ${entry.is_agents ? `<span class="ws-tag ws-tag-agents">AGENTS.md</span>` : ""}
     </button>`;
 }
 
 async function loadWorkspaceDir(path, { render = true } = {}) {
-  const ws = state.workspace;
+  const ws = state.tree;
   if (ws.loaded.has(path) || ws.loading.has(path)) return;
   ws.loading.add(path);
-  if (render) renderWorkspacePage();
+  if (render) renderProjectTree();
   try {
     const entries = await api.listWorkspaceDir(path);
     ws.loaded.set(path, entries);
@@ -1140,25 +1000,25 @@ async function loadWorkspaceDir(path, { render = true } = {}) {
     toast(String(err?.message ?? err), "error");
   } finally {
     ws.loading.delete(path);
-    if (render) renderWorkspacePage();
+    if (render) renderProjectTree();
   }
 }
 
 async function toggleWorkspaceDir(path) {
-  const ws = state.workspace;
+  const ws = state.tree;
   ws.selected = ws.entries.get(wsPathKey(path)) ?? { path, name: basename(path), kind: "dir" };
   if (ws.expanded.has(path)) {
     ws.expanded.delete(path);
-    renderWorkspacePage();
+    renderProjectTree();
     return;
   }
   ws.expanded.add(path);
-  renderWorkspacePage();
+  renderProjectTree();
   await loadWorkspaceDir(path);
 }
 
 function selectWorkspaceEntry(path, kind, extra = {}) {
-  const ws = state.workspace;
+  const ws = state.tree;
   const entry = ws.entries.get(wsPathKey(path));
   ws.selected = entry ?? {
     path,
@@ -1168,22 +1028,22 @@ function selectWorkspaceEntry(path, kind, extra = {}) {
     modified: extra.modified ?? 0,
     is_agents: Boolean(extra.is_agents),
   };
-  renderWorkspaceTreeAndDetail();
+  renderProjectTreeAndDetail();
 }
 
-function renderWorkspaceTreeAndDetail() {
+function renderProjectTreeAndDetail() {
   // Re-render only the selection highlight and the detail card.
-  const host = $("#workspace-tree");
+  const host = $("#projects-tree");
   if (host) {
     $$(".ws-row.is-selected", host).forEach((el) => el.classList.remove("is-selected"));
     const target = [...host.querySelectorAll("[data-ws-dir],[data-ws-file]")]
-      .find((el) => wsPathKey(el.dataset.wsDir ?? el.dataset.wsFile) === wsPathKey(state.workspace.selected?.path));
+      .find((el) => wsPathKey(el.dataset.wsDir ?? el.dataset.wsFile) === wsPathKey(state.tree.selected?.path));
     target?.classList.add("is-selected");
   }
-  renderWorkspaceDetail();
+  renderProjectDetail();
 }
 
-function onWorkspaceTreeClick(e) {
+function onProjectTreeClick(e) {
   const dir = e.target.closest("[data-ws-dir]");
   if (dir) {
     toggleWorkspaceDir(dir.dataset.wsDir);
@@ -1195,10 +1055,10 @@ function onWorkspaceTreeClick(e) {
   }
 }
 
-function renderWorkspaceDetail() {
-  const host = $("#workspace-detail");
+function renderProjectDetail() {
+  const host = $("#projects-detail");
   if (!host) return;
-  const sel = state.workspace.selected;
+  const sel = state.tree.selected;
   if (!sel) {
     host.innerHTML = `
       <div class="ws-detail-empty">
@@ -1214,6 +1074,7 @@ function renderWorkspaceDetail() {
     if (sel.size) metaBits.push(agentsSizeLabel(sel.size));
     if (sel.modified) metaBits.push(`updated ${timeAgo(sel.modified)}`);
   }
+  const launchPath = isDir ? sel.path : wsDirname(sel.path);
 
   host.innerHTML = `
     <div class="ws-detail-head">
@@ -1221,23 +1082,24 @@ function renderWorkspaceDetail() {
       <div class="ws-detail-copy">
         <div class="ws-detail-name">${esc(sel.name)}</div>
         <div class="ws-detail-path" title="${esc(sel.path)}">${esc(truncateMiddle(sel.path, 96))}</div>
-        <div class="ws-detail-meta">${isDir ? "folder" : metaBits.join(" · ") || "file"}</div>
+        ${isDir ? "" : `<div class="ws-detail-meta">${metaBits.join(" · ") || "file"}</div>`}
       </div>
     </div>
+    ${state.versions.length
+      ? `<div class="ws-detail-launch"><span class="ws-detail-launch-label">${isDir ? "Launch in" : "Launch parent folder in"}</span><div class="vchips">${versionChipsHTML(launchPath)}</div></div>`
+      : ""}
     <div class="ws-detail-actions">
       ${isDir || isAgents
-        ? `<button class="btn btn-primary btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("edit", 13)} ${isAgents ? "Edit AGENTS.md" : "Edit AGENTS.md here"}</button>`
-        : `<button class="btn btn-primary btn-sm" data-ws-open="${esc(sel.path)}">${icon("external", 13)} Open file</button>`}
+        ? `<button class="btn btn-ghost btn-sm" data-ws-agents="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("edit", 13)} ${isAgents ? "Edit AGENTS.md" : "Edit AGENTS.md here"}</button>`
+        : `<button class="btn btn-ghost btn-sm" data-ws-open="${esc(sel.path)}">${icon("external", 13)} Open file</button>`}
       ${isDir ? `<button class="btn btn-ghost btn-sm" data-ws-new="${esc(sel.path)}">${icon("plus", 13)} New folder</button>` : ""}
-      <button class="btn btn-ghost btn-sm" data-ws-open="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("folder", 13)} Reveal</button>
+      <button class="btn btn-ghost btn-sm" data-ws-open="${esc(isDir ? sel.path : wsDirname(sel.path))}">${icon("folder", 13)} ${isDir ? "Reveal" : "Reveal folder"}</button>
       <button class="btn btn-ghost btn-sm" data-ws-copy="${esc(sel.path)}">${icon("copy", 12)} Copy path</button>
-    </div>
-    ${state.versions.length
-      ? `<div class="ws-detail-launch"><span class="ws-detail-launch-label">Launch in</span><div class="vchips">${versionChipsHTML(isDir ? sel.path : wsDirname(sel.path))}</div></div>`
-      : ""}`;
+      ${isDir ? `<button class="btn btn-ghost btn-sm" data-shortcut="${esc(sel.path)}">${icon("desktop", 13)} Shortcut</button>` : ""}
+    </div>`;
 }
 
-function onWorkspaceDetailClick(e) {
+function onProjectDetailClick(e) {
   const next = e.target.closest("[data-ws-new]");
   if (next) {
     openNewFolderModal(next.dataset.wsNew);
@@ -1272,54 +1134,19 @@ async function openWorkspaceAgents(folder) {
 }
 
 async function refreshWorkspaceFolder(folder) {
-  const ws = state.workspace;
+  const ws = state.tree;
   ws.loaded.delete(folder);
   if (ws.expanded.has(folder)) await loadWorkspaceDir(folder);
   ws.selected = ws.entries.get(wsPathKey(folder)) ?? ws.selected;
-  renderWorkspacePage();
+  renderProjectTree();
 }
 
-function renderWorkspaceResults() {
-  const host = $("#workspace-results");
-  if (!host) return;
-  const query = ($("#workspace-search")?.value ?? "").trim();
-  const ws = state.workspace;
-
-  if (!query) {
-    const stats = ws.stats;
-    host.innerHTML = `
-      <div class="empty-state ws-search-empty">
-        <strong>Search across ${ws.roots.length} workspace${ws.roots.length === 1 ? "" : "s"}</strong>
-        Indexed names of files and folders${stats?.built_at ? ` · ${(stats.total ?? 0).toLocaleString()} entries` : ""}. Try “agents”, “package.json” or a folder name.
-      </div>`;
-    return;
-  }
-
-  if (!ws.results.length) {
-    host.innerHTML = `<div class="empty-state ws-search-empty"><strong>No matches</strong>Nothing indexed matches “${esc(query)}”.</div>`;
-    return;
-  }
-
-  host.innerHTML = ws.results.map((hit, i) => {
-    const rootName = basename(hit.root || "");
-    return `
-      <button class="ws-result${wsIsSelected(hit.path) ? " is-selected" : ""}" data-ws-hit="${i}">
-        <span class="ws-result-icon">${icon(hit.kind === "dir" ? "folder" : hit.is_agents ? "fileText" : wsFileIcon(hit), 15)}</span>
-        <span class="ws-result-copy">
-          <span class="ws-result-name">${esc(hit.name)}${hit.is_agents ? `<span class="ws-tag ws-tag-agents">AGENTS</span>` : ""}</span>
-          <span class="ws-result-path" title="${esc(hit.path)}">${esc(rootName)}${hit.rel ? ` · ${esc(truncateMiddle(hit.rel, 68))}` : ""}</span>
-        </span>
-        <span class="ws-result-kind">${hit.kind === "dir" ? "folder" : "file"}</span>
-      </button>`;
-  }).join("");
-}
-
-function onWorkspaceResultsClick(e) {
+async function onProjectResultsClick(e) {
   const btn = e.target.closest("[data-ws-hit]");
   if (!btn) return;
-  const hit = state.workspace.results[Number(btn.dataset.wsHit)];
+  const hit = state.results.find((r) => wsPathKey(r.path) === wsPathKey(btn.dataset.wsHit));
   if (!hit) return;
-  state.workspace.selected = {
+  state.tree.selected = {
     path: hit.path,
     name: hit.name,
     kind: hit.kind,
@@ -1327,42 +1154,39 @@ function onWorkspaceResultsClick(e) {
     modified: 0,
     is_agents: hit.is_agents,
   };
-  renderWorkspaceDetail();
+  // Reveal the match in the tree, then scroll it into view.
+  await revealInTree(hit.path);
+  renderProjectTreeAndDetail();
   $$(".ws-result.is-selected").forEach((el) => el.classList.remove("is-selected"));
   btn.classList.add("is-selected");
+  const row = $$("#projects-tree [data-ws-dir],[data-ws-file]")
+    .find((el) => (el.dataset.wsDir ?? el.dataset.wsFile) === hit.path);
+  row?.scrollIntoView({ block: "center" });
 }
 
-let wsSearchSeq = 0;
-
-async function runWorkspaceSearch() {
-  const query = ($("#workspace-search")?.value ?? "").trim();
-  if (!query) {
-    wsSearchSeq++;
-    state.workspace.results = [];
-    renderWorkspaceResults();
-    return;
+/* Expand the tree down to a path so a search hit is visible in context. */
+async function revealInTree(path) {
+  const ws = state.tree;
+  const parts = String(path).split(/[\\/]+/).filter(Boolean);
+  if (!parts.length) return;
+  let cur = parts[0].includes(":") ? `${parts[0]}\\` : parts[0];
+  for (const seg of parts.slice(1)) {
+    cur = `${cur.replace(/[\\/]+$/, "")}\\${seg}`;
+    if (!ws.loaded.has(cur)) await loadWorkspaceDir(cur, { render: false });
+    ws.expanded.add(cur);
   }
-  const seq = ++wsSearchSeq;
-  try {
-    const hits = await api.searchWorkspace(query, 80);
-    if (seq !== wsSearchSeq) return;
-    state.workspace.results = hits;
-  } catch (err) {
-    if (seq !== wsSearchSeq) return;
-    state.workspace.results = [];
-    toast(String(err?.message ?? err), "error");
-  }
-  renderWorkspaceResults();
 }
 
 async function rebuildWorkspaceIndex(notify) {
-  const ws = state.workspace;
+  const ws = state.tree;
   if (ws.building) return;
   ws.building = true;
-  const btn = $("#btn-workspace-rebuild");
+  const btn = $("#btn-projects-rebuild");
   btn?.classList.add("spinning");
   if (notify) toast("Rebuilding index…", "info");
   try {
+    // Both indexes back the two search surfaces (palette + tree), so rebuild both.
+    await api.rebuildIndex();
     const stats = await api.rebuildWorkspaceIndex();
     ws.stats = stats;
     ws.roots = stats.roots ?? [];
@@ -1375,8 +1199,8 @@ async function rebuildWorkspaceIndex(notify) {
     if (firstRoot) {
       ws.selected = { path: firstRoot.path, name: firstRoot.name, kind: "dir", size: 0, modified: 0, is_agents: false };
     }
-    renderWorkspacePage();
-    renderWorkspaceResults();
+    renderProjectTree();
+    renderProjectSearch($("#projects-search")?.value ?? "");
     renderBadges();
     if (notify) toast(`Index ready: ${(stats.total ?? 0).toLocaleString()}`, "ok");
   } catch (err) {
@@ -1387,32 +1211,32 @@ async function rebuildWorkspaceIndex(notify) {
   }
 }
 
-async function addWorkspaceRoot() {
-  const picked = await pickFolder("Add a workspace folder to the tree and index");
+async function addIndexRoot() {
+  const picked = await pickFolder("Add a folder to the tree and index");
   if (!picked) return;
   const current = effectiveRoots();
   if (current.some((p) => p.toLowerCase() === picked.toLowerCase())) {
-    toast("Already a workspace", "info");
+    toast("Already added", "info");
     return;
   }
   try {
     await api.updateSettings({ scan_roots: [...current, picked] });
     state.settings = await api.getSettings();
-    toast("Indexing new workspace…", "info");
+    toast("Indexing…", "info");
     await api.rebuildIndex();
     const stats = await api.rebuildWorkspaceIndex();
     await refreshIndexOnly();
     resetWorkspaceTree();
-    state.workspace.stats = stats;
-    state.workspace.roots = stats.roots ?? [];
-    state.workspace.started = true;
-    state.workspace.selected = { path: picked, name: basename(picked), kind: "dir", size: 0, modified: 0, is_agents: false };
+    state.tree.stats = stats;
+    state.tree.roots = stats.roots ?? [];
+    state.tree.started = true;
+    state.tree.selected = { path: picked, name: basename(picked), kind: "dir", size: 0, modified: 0, is_agents: false };
     await loadWorkspaceRootLevels();
-    renderWorkspacePage();
+    renderProjectTree();
     renderProjects();
     renderSettings();
     renderBadges();
-    toast(`Workspace added: ${basename(picked)}`, "ok");
+    toast(`Added ${basename(picked)}`, "ok");
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
@@ -1420,15 +1244,15 @@ async function addWorkspaceRoot() {
 
 function newFolderParentPath(override) {
   if (override) return override;
-  const sel = state.workspace.selected;
+  const sel = state.tree.selected;
   if (sel) return sel.kind === "dir" ? sel.path : wsDirname(sel.path);
-  return (state.workspace.roots ?? []).find((r) => r.exists)?.path ?? null;
+  return (state.tree.roots ?? []).find((r) => r.exists)?.path ?? null;
 }
 
 function openNewFolderModal(overrideParent) {
   const parent = newFolderParentPath(overrideParent);
   if (!parent) {
-    toast("Add a workspace first", "info");
+    toast("Add a root first", "info");
     return;
   }
   openModal({
@@ -1438,7 +1262,7 @@ function openNewFolderModal(overrideParent) {
       <div class="field"><label for="new-folder-name">Folder name</label>
         <input id="new-folder-name" type="text" placeholder="e.g. my-project" autocomplete="off" spellcheck="false" />
       </div>
-      <div class="setting-hint">Created inside the selected workspace folder.</div>`,
+      <div class="setting-hint">Created inside the selected folder.</div>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
       {
@@ -1451,19 +1275,19 @@ function openNewFolderModal(overrideParent) {
           }
           const created = await api.createWorkspaceFolder(parent, name);
           toast(`Created ${basename(created)}`, "ok");
-          const ws = state.workspace;
+          const ws = state.tree;
           ws.loaded.delete(parent);
           ws.expanded.add(parent);
           await loadWorkspaceDir(parent, { render: false });
           ws.selected = { path: created, name: basename(created), kind: "dir", size: 0, modified: 0, is_agents: false };
           ws.entries.set(wsPathKey(created), { path: created, name: basename(created), kind: "dir", size: 0, modified: 0, is_agents: false });
-          renderWorkspacePage();
+          renderProjectTree();
           try {
             const stats = await api.rebuildWorkspaceIndex();
-            state.workspace.stats = stats;
-            state.workspace.roots = stats.roots ?? [];
-            renderWorkspacePage();
-            renderWorkspaceResults();
+            state.tree.stats = stats;
+            state.tree.roots = stats.roots ?? [];
+            renderProjectTree();
+            renderProjectSearch($("#projects-search")?.value ?? "");
             renderBadges();
           } catch (_) {
             /* index will refresh on next rebuild */
@@ -1637,7 +1461,8 @@ async function editConfigRaw(versionId) {
     title: `Edit ${versionId} — opencode.json`,
     wide: true,
     bodyHTML: `
-      <div class="setting-hint">Backs up first. Valid JSON only.</div>
+      ${editorBarHTML("json")}
+      <div class="setting-hint">A timestamped backup is created before writing. Valid JSON only.</div>
       <textarea class="json-editor" id="raw-config-editor" spellcheck="false">${esc(raw)}</textarea>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
@@ -1653,6 +1478,7 @@ async function editConfigRaw(versionId) {
       },
     ],
   });
+  wireEditorBar({ mode: "json", id: "raw-config-editor" });
 }
 
 /* ═══════════════ health page ═══════════════ */
@@ -1831,6 +1657,127 @@ Describe what this project does in two or three sentences.
 - Documentation is updated when behaviour changes.
 `;
 
+/* ═══════════════ models page ═══════════════ */
+
+function modelsVersionId() {
+  const selected = $("#models-version")?.value;
+  if (selected) return selected;
+  return defaultVersionId() ?? state.versions[0]?.id ?? null;
+}
+
+function wireModelsPage() {
+  $("#btn-models-refresh")?.addEventListener("click", () => loadModels(true));
+  $("#models-version")?.addEventListener("change", () => loadModels(false));
+  $("#models-provider")?.addEventListener("change", () => renderModels());
+  $("#models-filter")?.addEventListener("input", debounce(renderModels, 80));
+}
+
+function renderModelsVersionOptions() {
+  const select = $("#models-version");
+  if (!select) return;
+  const current = modelsVersionId();
+  select.innerHTML = state.versions
+    .map((v) => `<option value="${esc(v.id)}">${esc(v.name || v.id)}${v.is_default ? " (default)" : ""}</option>`)
+    .join("");
+  if (current) select.value = current;
+}
+
+async function loadModels(refresh) {
+  const version = modelsVersionId();
+  if (!version) {
+    $("#models-summary").textContent = "No installation detected";
+    return;
+  }
+  const btn = $("#btn-models-refresh");
+  btn?.classList.add("spinning");
+  btn?.setAttribute("disabled", "disabled");
+  state.models.loading = true;
+  try {
+    const catalog = await api.listModels(version, $("#models-provider")?.value || null, refresh);
+    state.models.catalog = catalog;
+    state.models.versionId = version;
+    renderModels();
+    if (refresh) {
+      toast(catalog.error ? catalog.error : `Catalog refreshed: ${catalog.models.length} models`, catalog.error ? "error" : "ok");
+    }
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+  } finally {
+    state.models.loading = false;
+    btn?.classList.remove("spinning");
+    btn?.removeAttribute("disabled");
+  }
+}
+
+function renderModels() {
+  const table = $("#models-table");
+  if (!table) return;
+  renderModelsVersionOptions();
+  const catalog = state.models.catalog;
+  const provider = $("#models-provider")?.value || "";
+  const filter = ($("#models-filter")?.value ?? "").trim().toLowerCase();
+
+  // Keep the provider list in sync with the catalog.
+  const providerSelect = $("#models-provider");
+  if (providerSelect && catalog) {
+    const wanted = ["", ...(catalog.providers ?? [])];
+    const have = [...providerSelect.options].map((o) => o.value);
+    if (wanted.join("|") !== have.join("|")) {
+      providerSelect.innerHTML = `<option value="">All providers</option>`
+        + (catalog.providers ?? []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+      providerSelect.value = provider;
+    }
+  }
+
+  const badge = $("#badge-models");
+  if (badge) badge.textContent = catalog?.models?.length ? String(catalog.models.length) : "–";
+
+  if (!catalog) {
+    table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>No catalog loaded</strong>Press Refresh to read the model list from the installation.</div></td></tr></tbody>`;
+    $("#models-summary").textContent = "–";
+    return;
+  }
+  if (catalog.error) {
+    table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>Could not read the catalog</strong>${esc(catalog.error)}</div></td></tr></tbody>`;
+    $("#models-summary").textContent = catalog.version_name;
+    return;
+  }
+
+  const models = (catalog.models ?? []).filter((m) => {
+    if (provider && m.provider !== provider) return false;
+    if (!filter) return true;
+    return `${m.id} ${m.name}`.toLowerCase().includes(filter);
+  });
+
+  if (!models.length) {
+    table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>No models</strong>Nothing matches this filter.</div></td></tr></tbody>`;
+  } else {
+    table.innerHTML = `
+      <thead><tr>
+        <th>Model</th><th>Provider</th><th>Context</th><th>Max output</th><th>Cost in / out</th><th>Status</th>
+      </tr></thead>
+      <tbody>${models.map((m) => `
+        <tr>
+          <td>
+            <div class="matrix-name">${esc(m.name || m.model)}</div>
+            <div class="matrix-preview" title="${esc(m.id)}">${esc(m.id)}</div>
+          </td>
+          <td><span class="chip">${esc(m.provider)}</span></td>
+          <td class="model-num">${m.context ? m.context.toLocaleString() : "–"}</td>
+          <td class="model-num">${m.output_limit ? m.output_limit.toLocaleString() : "–"}</td>
+          <td class="model-num">${m.input_cost || m.output_cost ? `${m.input_cost} / ${m.output_cost}` : "free"}</td>
+          <td>${m.status ? `<span class="ws-tag">${esc(m.status)}</span>` : "–"}</td>
+        </tr>`).join("")}</tbody>`;
+  }
+
+  const shown = models.length;
+  const total = catalog.models?.length ?? 0;
+  $("#models-summary").textContent = shown === total
+    ? `${total} model${total === 1 ? "" : "s"}`
+    : `${shown} of ${total} models`;
+  $("#models-hint").innerHTML = `From <code>${esc(catalog.version_id)} models</code>${catalog.refreshed ? " · refreshed" : ""}.`;
+}
+
 function wireAgentsPage() {
   $("#agents-filter").addEventListener("input", renderAgents);
   $("#btn-agents-backups").addEventListener("click", () =>
@@ -1927,7 +1874,7 @@ function renderAgents() {
           ${a.managed ? `<span class="agents-scope managed">managed</span>` : ""}
         </div>
         <div class="agents-path" title="${esc(a.path)}">${esc(truncateMiddle(a.path, 110))}</div>
-        <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · ${timeAgo(a.modified)}` : "Missing"}</div>
+        <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · ${timeAgo(a.modified)}` : ""}</div>
       </div>
       <span class="agents-status ${a.exists ? "exists" : "missing"}">${a.exists ? "ready" : "missing"}</span>
       <div class="agents-actions">
@@ -1959,10 +1906,11 @@ function openAgentsEditor(path, scope, exists, onSaved) {
       wide: true,
       bodyHTML: `
         <div class="agents-editor-path">${esc(path)}</div>
+        ${editorBarHTML("text")}
         <textarea id="agents-editor" class="json-editor agents-editor" spellcheck="false" placeholder="Write instructions for OpenCode...">${esc(text)}</textarea>
         <div class="agents-editor-foot">
           <button class="btn btn-ghost btn-sm" id="agents-insert-template">Insert template</button>
-          <span class="setting-hint">Backs up before saving.</span>
+          <span class="setting-hint">A timestamped backup is created before writing.</span>
         </div>`,
       actions: [
         { label: "Cancel", kind: "ghost" },
@@ -1984,6 +1932,7 @@ function openAgentsEditor(path, scope, exists, onSaved) {
     setTimeout(() => {
       const area = $("#agents-editor");
       area?.focus();
+      wireEditorBar({ mode: "text", id: "agents-editor" });
       $("#agents-insert-template")?.addEventListener("click", () => {
         if (!area) return;
         if (area.value.trim()) {
@@ -2174,7 +2123,7 @@ function wireMcpMatrixActions(table) {
       const installed = state.versions.filter((v) => row?.per_version?.[v.id]?.state !== "missing").map((v) => v.id);
       const ok = await confirmDialog({
         title: `Remove “${name}”?`,
-        messageHTML: `It will be removed from <strong>${esc(installed.join(", "))}</strong>. Config files are backed up automatically first.`,
+        messageHTML: `It will be removed from <strong>${esc(installed.join(", "))}</strong>. A timestamped backup is created before writing.`,
         confirmLabel: "Remove server",
         danger: true,
       });
@@ -2433,18 +2382,21 @@ function openMcpJsonEditor(name) {
   const row = state.mcps.find((r) => r.name === name);
   const installed = state.versions.filter((v) => row?.per_version?.[v.id]?.state !== "missing");
   if (installed.length === 0) { toast("Not installed anywhere to edit", "error"); return; }
+  let loadFailed = false;
   openModal({
     title: `Edit “${name}”`,
     wide: true,
     bodyHTML: `
       <div class="field"><label for="mcp-edit-version">Installation</label>
         <select id="mcp-edit-version">${installed.map((v) => `<option value="${esc(v.id)}">${esc(v.id)}</option>`).join("")}</select></div>
+      ${editorBarHTML("json")}
       <textarea class="json-editor" id="mcp-edit-json" spellcheck="false" style="min-height:220px">Loading…</textarea>`,
     actions: [
       { label: "Cancel", kind: "ghost" },
       {
         label: "Save entry", kind: "primary",
         onClick: async () => {
+          if (loadFailed) throw new Error("Could not load this entry — nothing was saved");
           const version = $("#mcp-edit-version").value;
           await api.saveMcpEntry(version, name, $("#mcp-edit-json").value);
           toast("Entry saved (backup created)", "ok");
@@ -2455,10 +2407,18 @@ function openMcpJsonEditor(name) {
     ],
   });
   const load = () => api.getMcpEntry($("#mcp-edit-version").value, name)
-    .then((t) => { $("#mcp-edit-json").value = t; })
-    .catch((err) => { $("#mcp-edit-json").value = `// ${String(err)}`; });
+    .then((t) => {
+      loadFailed = false;
+      $("#mcp-edit-json").value = t;
+    })
+    .catch((err) => {
+      loadFailed = true;
+      $("#mcp-edit-json").value = "";
+      toast(String(err?.message ?? err), "error");
+    });
   load();
   $("#mcp-edit-version").addEventListener("change", load);
+  wireEditorBar({ mode: "json", id: "mcp-edit-json" });
 }
 
 /* ═══════════════ skills matrix ═══════════════ */
@@ -2648,7 +2608,7 @@ function renderSharedLinksCard() {
       const { unlinkShared, version } = btn.dataset;
       const ok = await confirmDialog({
         title: "Unlink shared folder?",
-        messageHTML: `<code>${esc(unlinkShared)}</code><br><br>Every skill coming from this folder will stop loading in <strong>${esc(version)}</strong> only. Other installations keep it. The config file is backed up automatically.`,
+        messageHTML: `<code>${esc(unlinkShared)}</code><br><br>Every skill coming from this folder will stop loading in <strong>${esc(version)}</strong> only. Other installations keep it. A timestamped backup is created before writing.`,
         confirmLabel: "Unlink folder",
         danger: true,
       });
@@ -2677,6 +2637,7 @@ function openCreateSkillModal() {
           <input id="skill-desc" type="text" placeholder="What it does and when to use it" autocomplete="off" spellcheck="false" /></div>
       </div>
       <div class="field"><label for="skill-body">Instructions (Markdown)</label>
+        ${editorBarHTML("text")}
         <textarea id="skill-body" rows="8" class="mono" placeholder="## When to use&#10;…&#10;&#10;## Steps&#10;1. …&#10;2. …"></textarea></div>
       ${targetPickerHTML("createskill")}
       <div class="setting-hint">The skill folder (with SKILL.md) is copied into each selected installation’s own <code>config/opencode/skills/</code> directory. Nothing shared is modified.</div>`,
@@ -2700,6 +2661,7 @@ function openCreateSkillModal() {
     ],
   });
   wireTargetPicker("createskill");
+  wireEditorBar({ mode: "text", id: "skill-body" });
   setTimeout(() => $("#skill-name")?.focus(), 30);
 }
 
@@ -2727,6 +2689,94 @@ async function openImportSkillModal() {
     ],
   });
   wireTargetPicker("importskill");
+}
+
+/* ═══════════════ editor helpers (format / validate / wrap) ═══════════════ */
+
+function editorBarHTML(mode) {
+  const json = mode === "json";
+  return `
+    <div class="editor-bar" id="editor-bar">
+      ${json ? `<button class="editor-btn" data-ed-act="format" title="Pretty-print with 2-space indentation">${icon("format", 13)} Format</button>
+      <button class="editor-btn" data-ed-act="validate" title="Check the JSON">${icon("check", 13)} Validate</button>` : ""}
+      <button class="editor-btn is-on" data-ed-act="wrap" title="Toggle soft wrap">${icon("wrap", 13)} Wrap</button>
+      <span class="editor-status" id="editor-status"></span>
+    </div>`;
+}
+
+function wireEditorBar({ mode = "json", id }) {
+  const area = $(`#${id}`);
+  const bar = $("#editor-bar");
+  const status = $("#editor-status");
+  if (!area || !bar) return;
+  const say = (text, kind = "") => {
+    if (!status) return;
+    status.textContent = text;
+    status.className = `editor-status ${kind}`;
+  };
+  // One status line: JSON validity plus the cursor position.
+  const statusLine = () => {
+    const upto = area.value.slice(0, area.selectionStart ?? 0);
+    const lines = area.value.split("\n").length;
+    const col = upto.length - upto.lastIndexOf("\n");
+    const pos = `${lines} lines · col ${col}`;
+    if (mode !== "json") {
+      say(pos);
+      return;
+    }
+    try {
+      JSON.parse(area.value);
+      say(`Valid JSON · ${pos}`, "ok");
+    } catch (err) {
+      say(`Invalid JSON · ${pos}`, "err");
+    }
+  };
+  bar.querySelectorAll("[data-ed-act]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.edAct;
+      if (act === "format") {
+        try {
+          const parsed = JSON.parse(area.value);
+          area.value = `${JSON.stringify(parsed, null, 2)}\n`;
+          statusLine();
+        } catch (err) {
+          say(String(err?.message ?? err).slice(0, 90), "err");
+          toast("Invalid JSON — not formatted", "error");
+        }
+        return;
+      }
+      if (act === "validate") {
+        statusLine();
+        return;
+      }
+      if (act === "wrap") {
+        const wrapped = !area.classList.toggle("no-wrap");
+        btn.classList.toggle("is-on", wrapped);
+        statusLine();
+      }
+    });
+  });
+
+  // Notepad essentials: Tab indents a selection, Ctrl+S saves, live counter.
+  area.addEventListener("keydown", (e) => {
+    if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      const start = area.selectionStart;
+      const end = area.selectionEnd;
+      if (start === end) return; // no selection → let Tab move focus out
+      e.preventDefault();
+      area.setRangeText("  ", start, end, "end");
+      area.dispatchEvent(new Event("input"));
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      $(".modal-foot .btn-primary")?.click();
+    }
+  });
+  area.addEventListener("input", debounce(statusLine, 220));
+  area.addEventListener("click", statusLine);
+  area.addEventListener("keyup", statusLine);
+  statusLine();
 }
 
 /* ═══════════════ settings page ═══════════════ */
@@ -2778,13 +2828,6 @@ function setSwitch(id, on) {
 }
 
 function wireSettingsPage() {
-  $("#settings-add-root").addEventListener("click", addScanRoot);
-  $("#settings-rescan").addEventListener("click", async () => {
-    toast("Indexing folders…", "info");
-    await api.rebuildIndex();
-    await refreshIndexOnly();
-    toast("Folder index rebuilt", "ok");
-  });
   $("#btn-backup-all").addEventListener("click", backupNow);
   $("#btn-open-backups").addEventListener("click", () => api.openBackupsDir().catch((e) => toast(String(e), "error")));
   $("#btn-open-data").addEventListener("click", () => api.openDataDir().catch((e) => toast(String(e), "error")));
@@ -2859,8 +2902,6 @@ function renderSettings() {
   setSwitch("#tgl-recents", s.record_recents);
   setSwitch("#tgl-rebuild", s.auto_rebuild_index);
 
-  renderRootsList("#settings-roots");
-  renderIndexMeta();
   renderBackups();
 }
 
@@ -2913,7 +2954,7 @@ async function openBackupDiff(id, versionId) {
       <div class="diff-meta">
         <span class="diff-pill diff-pill-add">+${added} added</span>
         <span class="diff-pill diff-pill-del">−${removed} removed</span>
-        <span class="setting-hint">Selected backup on the left (removed lines), current config on the right (added lines).</span>
+        <span class="setting-hint">Removed lines come from the backup, added lines come from the current config.</span>
       </div>
       ${currentError ? `<div class="vc-error">${icon("alert", 14)}<span>Current config unreadable: ${esc(currentError)}</span></div>` : ""}
       <div class="diff-view">${rows.map((r) => `
@@ -2980,8 +3021,12 @@ async function restoreBackup(id) {
 
 function renderAbout() {
   if (!state.appInfo) return;
-  $("#about-version").textContent = `v${state.appInfo.version} · ${state.appInfo.platform} · data: ${state.appInfo.data_dir}`;
-  $("#settings-store-path").textContent = state.appInfo.store_path;
+  $("#about-version").textContent = `v${state.appInfo.version} · ${state.appInfo.platform}`;
+  const store = $("#settings-store-path");
+  if (store) {
+    store.textContent = state.appInfo.store_path;
+    store.title = state.appInfo.store_path;
+  }
 }
 
 /* ═══════════════ command palette ═══════════════ */
@@ -2990,18 +3035,18 @@ const palette = { mode: "actions", items: [], sel: 0, token: 0, timer: null, esc
 
 function paletteActions() {
   return [
-    { kind: "action", title: "Go to Dashboard", desc: "Folder search, pinned projects and recents", icon: "grid", group: "Navigate", run: () => goto("dashboard") },
-    { kind: "action", title: "Go to Projects", desc: "Browse the folder index, pins and index roots", icon: "folder", group: "Navigate", run: () => goto("projects") },
-    { kind: "action", title: "Go to Workspace", desc: "File tree and indexed file search over your workspaces", icon: "folderOpen", group: "Navigate", run: () => goto("workspace") },
+    { kind: "action", title: "Go to Dashboard", desc: "Frequent, recent and pinned folders", icon: "grid", group: "Navigate", run: () => goto("dashboard") },
+    { kind: "action", title: "Go to Projects", desc: "Folder tree, roots and indexed search", icon: "folder", group: "Navigate", run: () => goto("projects") },
     { kind: "action", title: "Go to Installations", desc: "Detected OpenCode versions, binaries and configs", icon: "layers", group: "Navigate", run: () => goto("versions") },
+    { kind: "action", title: "Go to Models", desc: "Models available to an installation", icon: "grid", group: "Navigate", run: () => goto("models") },
     { kind: "action", title: "Go to AGENTS.md", desc: "Global rules and project instruction files", icon: "file", group: "Navigate", run: () => goto("agents") },
     { kind: "action", title: "Go to Health", desc: "Audit configs, skill links and the folder index", icon: "activity", group: "Navigate", run: () => goto("health") },
     { kind: "action", title: "Go to MCP Servers", desc: "Toggle and sync servers across installations", icon: "server", group: "Navigate", run: () => goto("mcps") },
     { kind: "action", title: "Go to Skills", desc: "Local and shared skills per installation", icon: "star", group: "Navigate", run: () => goto("skills") },
-    { kind: "action", title: "Go to Settings", desc: "Theme, terminal, indexing and backups", icon: "gear", group: "Navigate", run: () => goto("settings") },
+    { kind: "action", title: "Go to Settings", desc: "Theme, terminal and backups", icon: "gear", group: "Navigate", run: () => goto("settings") },
     { kind: "action", title: "Rescan", desc: "Re-detect installs", icon: "refresh", group: "Actions", run: () => $("#btn-rescan-top")?.click() },
-    { kind: "action", title: "Rebuild workspace file index", desc: "Re-index file and folder names for Workspace search", icon: "refresh", group: "Actions", run: () => rebuildWorkspaceIndex(true) },
-    { kind: "action", title: "Add workspace folder", desc: "Add an index root and show it in the file tree", icon: "plus", group: "Actions", run: () => { goto("workspace"); return addWorkspaceRoot(); } },
+    { kind: "action", title: "Rebuild folder index", desc: "Re-index file and folder names", icon: "refresh", group: "Actions", run: () => rebuildWorkspaceIndex(true) },
+    { kind: "action", title: "Add project folder", desc: "Add an index root and show it in the tree", icon: "plus", group: "Actions", run: () => { goto("projects"); return addIndexRoot(); } },
     { kind: "action", title: "Back up all", desc: "Copy every opencode.json", icon: "shield", group: "Actions", run: () => backupNow() },
     { kind: "action", title: "Run health checks", desc: "Refresh the diagnostics on the Health page", icon: "activity", group: "Actions", run: () => { goto("health"); return refreshHealth(); } },
     { kind: "action", title: "New global AGENTS.md", desc: "Create shared rules for an installation", icon: "file", group: "Actions", run: () => { goto("agents"); return newGlobalAgents(); } },
@@ -3197,13 +3242,13 @@ function showShortcuts() {
     wide: true,
     bodyHTML: `
       <div class="shortcut-grid">
-        ${row(["Ctrl", "K"], "Focus the folder search on the Dashboard")}
+        ${row(["Ctrl", "K"], "Focus the folder search on the Projects page")}
         ${row(["Ctrl", "Shift", "P"], "Open the command palette")}
         ${row(["Ctrl", "P"], "Open the folder palette")}
-        ${row(["Enter"], "Launch the selected folder in the default installation")}
-        ${row(["Ctrl", "1…9"], "Launch the selected folder in installation 1…9")}
-        ${row(["Alt", "1…9"], "Jump to Dashboard, Projects, Workspace, Installations, AGENTS, Health, MCP, Skills, Settings")}
-        ${row(["↑", "↓"], "Move through search results or palette items")}
+        ${row(["Ctrl", "1…9"], "Open the last used folder in installation 1…9")}
+        ${row(["Alt", "1…9"], "Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings")}
+        ${row(["↑", "↓"], "Move through the folder tree or search results")}
+        ${row(["Enter"], "Open the selected folder · Ctrl+Enter launches it")}
         ${row(["/"], "Focus the folder search from anywhere")}
         ${row(["?"], "Show this shortcut sheet")}
         ${row(["Esc"], "Close a dialog or the command palette")}

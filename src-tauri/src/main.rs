@@ -6,6 +6,7 @@ mod detect;
 mod health;
 mod indexf;
 mod launch;
+mod models;
 mod store;
 mod workspace;
 
@@ -435,6 +436,31 @@ fn workspace_agents_path(state: State<'_, AppState>, folder: String) -> Result<S
         effective_roots(&s.settings)
     };
     workspace::agents_path(&folder, &roots)
+}
+
+// ---------- model catalog ----------
+
+#[tauri::command]
+fn list_models(
+    state: State<'_, AppState>,
+    version_id: String,
+    provider: Option<String>,
+    refresh: Option<bool>,
+) -> Result<models::ModelCatalog, String> {
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    let v = versions
+        .iter()
+        .find(|v| v.id == version_id)
+        .ok_or_else(|| format!("Installation '{}' is not detected", version_id))?;
+    Ok(models::catalog(
+        &v.id,
+        &v.name,
+        &v.binary,
+        &v.kind,
+        provider.as_deref(),
+        refresh.unwrap_or(false),
+    ))
 }
 
 // ---------- MCP commands ----------
@@ -925,6 +951,7 @@ fn main() {
             create_workspace_folder,
             search_workspace,
             workspace_agents_path,
+            list_models,
             list_mcps,
             toggle_mcp,
             remove_disabled_mcps,
