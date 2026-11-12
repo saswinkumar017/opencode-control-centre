@@ -40,7 +40,7 @@ export const api = {
   createWorkspaceFolder: (parent, name) => invoke("create_workspace_folder", { parent, name }),
   searchWorkspace: (query, limit) => invoke("search_workspace", { query, limit: limit ?? 80 }),
   workspaceAgentsPath: (folder) => invoke("workspace_agents_path", { folder }),
-  listModels: (version_id, provider, refresh) => invoke("list_models", { versionId: version_id, provider: provider ?? null, refresh: refresh ?? false }),
+  listModels: (version_id, refresh) => invoke("list_models", { versionId: version_id, refresh: refresh ?? false }),
 
   listMcps: () => invoke("list_mcps"),
   toggleMcp: (version_id, name, enable) => invoke("toggle_mcp", { versionId: version_id, name, enable }),

@@ -71,16 +71,18 @@ fn command_for(binary: &str, kind: &str, args: &str) -> Command {
     }
 }
 
-/// Run `opencode models [provider] [--refresh] [--verbose]` and return stdout.
-fn run_models(binary: &str, kind: &str, provider: Option<&str>, refresh: bool) -> Result<String, String> {
+/// Run `opencode models [--refresh]` and return (stdout, stderr).
+///
+/// The verbose flag only exists in the 1.x CLI, so it is tried first and
+/// dropped automatically when the installation rejects it.
+fn run_models(binary: &str, kind: &str, refresh: bool, verbose: bool) -> Result<(String, String), String> {
     let mut args = String::from("models");
-    if let Some(p) = provider.filter(|p| !p.trim().is_empty()) {
-        args.push_str(&format!(" \"{}\"", p.replace('"', "")));
-    }
     if refresh {
         args.push_str(" --refresh");
     }
-    args.push_str(" --verbose");
+    if verbose {
+        args.push_str(" --verbose");
+    }
 
     let mut child = command_for(binary, kind, &args);
     child.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -97,14 +99,12 @@ fn run_models(binary: &str, kind: &str, provider: Option<&str>, refresh: bool) -
                 let out = child
                     .wait_with_output()
                     .map_err(|e| format!("Could not read the model list: {e}"))?;
-                let mut text = String::from_utf8_lossy(&out.stdout).to_string();
-                if text.trim().is_empty() {
-                    text = String::from_utf8_lossy(&out.stderr).to_string();
-                }
-                if !out.status.success() && text.trim().is_empty() {
+                let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+                let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+                if stdout.trim().is_empty() && stderr.trim().is_empty() && !out.status.success() {
                     return Err("The installation returned no models".into());
                 }
-                return Ok(text);
+                return Ok((stdout, stderr));
             }
             Ok(None) => {
                 if start.elapsed() > Duration::from_secs(45) {
@@ -116,6 +116,14 @@ fn run_models(binary: &str, kind: &str, provider: Option<&str>, refresh: bool) -
             Err(e) => return Err(format!("Could not run the installation: {e}")),
         }
     }
+}
+
+/// True when the CLI rejected the flag we passed (older 2.x CLIs). The error
+/// may land on stderr while the usage text lands on stdout, so both are checked.
+fn rejects_flag(stdout: &str, stderr: &str) -> bool {
+    [stdout, stderr].iter().any(|text| {
+        text.contains("Unrecognized flag") || text.contains("Unknown flag") || text.contains("invalid flag")
+    })
 }
 
 fn balanced(text: &str) -> bool {
@@ -222,7 +230,6 @@ pub fn catalog(
     version_name: &str,
     binary: &str,
     kind: &str,
-    provider: Option<&str>,
     refresh: bool,
 ) -> ModelCatalog {
     let mut catalog = ModelCatalog {
@@ -231,20 +238,44 @@ pub fn catalog(
         refreshed: refresh,
         ..Default::default()
     };
-    match run_models(binary, kind, provider, refresh) {
-        Ok(raw) => {
-            catalog.models = parse_models_output(&raw);
-            let mut providers: Vec<String> = Vec::new();
-            for model in &catalog.models {
-                if !providers.contains(&model.provider) {
-                    providers.push(model.provider.clone());
+    let raw = match run_models(binary, kind, refresh, true) {
+        Ok((stdout, stderr)) if rejects_flag(&stdout, &stderr) => {
+            // The installation does not know --verbose; ask again without it.
+            match run_models(binary, kind, refresh, false) {
+                Ok((stdout, stderr)) => {
+                    if stdout.trim().is_empty() {
+                        stderr
+                    } else {
+                        stdout
+                    }
+                }
+                Err(err) => {
+                    catalog.error = Some(err);
+                    return catalog;
                 }
             }
-            providers.sort();
-            catalog.providers = providers;
         }
-        Err(err) => catalog.error = Some(err),
+        Ok((stdout, stderr)) => {
+            if stdout.trim().is_empty() {
+                stderr
+            } else {
+                stdout
+            }
+        }
+        Err(err) => {
+            catalog.error = Some(err);
+            return catalog;
+        }
+    };
+    catalog.models = parse_models_output(&raw);
+    let mut providers: Vec<String> = Vec::new();
+    for model in &catalog.models {
+        if !providers.contains(&model.provider) {
+            providers.push(model.provider.clone());
+        }
     }
+    providers.sort();
+    catalog.providers = providers;
     catalog
 }
 
@@ -286,5 +317,28 @@ mod tests {
     fn brace_counter_handles_strings() {
         assert!(balanced("{\"a\": \"}\"}"));
         assert!(!balanced("{\"a\": 1"));
+    }
+
+    /// Manual check against a real installation:
+    /// `cargo test models::tests::reads_a_real_installation -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn reads_a_real_installation() {
+        for (id, binary) in [
+            ("opencode-v2", r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode-v2.cmd"),
+            ("opencode", r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode.cmd"),
+        ] {
+            let catalog = catalog(id, id, binary, "cmd", false);
+            println!("{id}: error={:?} models={}", catalog.error, catalog.models.len());
+            for model in catalog.models.iter().take(3) {
+                println!(
+                    "  {} provider={} name={:?} ctx={} out={} cost={}/{}",
+                    model.id, model.provider, model.name, model.context, model.output_limit,
+                    model.input_cost, model.output_cost
+                );
+            }
+            assert!(catalog.error.is_none(), "{id}: {:?}", catalog.error);
+            assert!(!catalog.models.is_empty(), "{id} returned no models");
+        }
     }
 }

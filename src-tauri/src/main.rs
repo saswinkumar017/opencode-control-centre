@@ -444,7 +444,6 @@ fn workspace_agents_path(state: State<'_, AppState>, folder: String) -> Result<S
 fn list_models(
     state: State<'_, AppState>,
     version_id: String,
-    provider: Option<String>,
     refresh: Option<bool>,
 ) -> Result<models::ModelCatalog, String> {
     let (aliases, default) = aliases_and_default(&state);
@@ -458,7 +457,6 @@ fn list_models(
         &v.name,
         &v.binary,
         &v.kind,
-        provider.as_deref(),
         refresh.unwrap_or(false),
     ))
 }

@@ -1692,8 +1692,9 @@ async function loadModels(refresh) {
   btn?.classList.add("spinning");
   btn?.setAttribute("disabled", "disabled");
   state.models.loading = true;
+  renderModels();
   try {
-    const catalog = await api.listModels(version, $("#models-provider")?.value || null, refresh);
+    const catalog = await api.listModels(version, refresh);
     state.models.catalog = catalog;
     state.models.versionId = version;
     renderModels();
@@ -1733,8 +1734,8 @@ function renderModels() {
   if (badge) badge.textContent = catalog?.models?.length ? String(catalog.models.length) : "–";
 
   if (!catalog) {
-    table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>No catalog loaded</strong>Press Refresh to read the model list from the installation.</div></td></tr></tbody>`;
-    $("#models-summary").textContent = "–";
+    table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>${state.models.loading ? "Reading the catalog…" : "No catalog loaded"}</strong>${state.models.loading ? "Asking the installation for its models." : "Press Refresh to read the model list from the installation."}</div></td></tr></tbody>`;
+    $("#models-summary").textContent = state.models.loading ? "Loading…" : "–";
     return;
   }
   if (catalog.error) {
