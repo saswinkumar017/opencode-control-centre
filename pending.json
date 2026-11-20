@@ -69,6 +69,16 @@
                       "status":  "completed",
                       "started_at":  "2026-11-12T09:00:00+05:30",
                       "completed_at":  "2026-11-12T12:00:00+05:30"
+                  },
+                  {
+                      "id":  8,
+                      "timestamp":  "2026-11-20T18:00:00+05:30",
+                      "type":  "design",
+                      "title":  "Dashboard rebuilt as a launchpad",
+                      "description":  "The user disliked the old dashboard layout (rhetorical hero, four big stat cards, three duplicated folder columns). Replaced with a real search-and-launch field on the page, a compact Frequent chip strip, two clean Recent/Pinned lists, compact pinned rows and a one-line status strip.",
+                      "status":  "completed",
+                      "started_at":  "2026-11-20T18:00:00+05:30",
+                      "completed_at":  "2026-11-20T20:00:00+05:30"
                   }
               ]
 }

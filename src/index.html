@@ -116,36 +116,24 @@
 
         <!-- ───────── DASHBOARD ───────── -->
         <section class="page active" id="page-dashboard">
-          <div class="hero">
-            <div class="hero-head">
-              <div>
-                <h1 class="hero-title">Where do you want to <em>ship</em> today?</h1>
-                <p class="hero-sub">Open a frequent, recent or pinned project — or search the index on the Projects page.</p>
-              </div>
-              <div class="hero-actions">
-                <button class="btn btn-ghost btn-sm" id="hero-search-go">
-                  <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
-                  Search folders
-                </button>
-                <kbd class="kbd">Ctrl K</kbd>
-              </div>
+          <div class="dash-launchpad">
+            <div class="dash-launchpad-head">
+              <h1 class="dash-title">Launch a project</h1>
+              <span class="dash-subtitle">Type a folder name and press Enter — or pick one below.</span>
+            </div>
+            <div class="dash-search" id="dash-search-wrap">
+              <svg viewBox="0 0 24 24" class="dash-search-icon"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/></svg>
+              <input id="dash-search" type="search" aria-label="Search folders and files to launch" placeholder="Search folders and files…" autocomplete="off" spellcheck="false" />
+              <kbd class="kbd">Ctrl K</kbd>
+              <div class="dash-results is-hidden" id="dash-results" role="listbox" aria-label="Launch matches"></div>
+            </div>
+            <div class="frequent-strip" id="frequent-strip">
+              <span class="frequent-label">Frequent</span>
+              <div class="frequent-chips" id="frequent-chips"></div>
             </div>
           </div>
 
-          <div class="stat-grid" id="stat-grid"></div>
-
-          <div class="dash-columns dash-columns-3">
-            <div class="card">
-              <div class="card-head">
-                <div class="card-title">
-                  <svg viewBox="0 0 24 24" class="card-icon"><path d="M13 2 4.1 13.4a1 1 0 0 0 .8 1.6h5.4l-1.3 7 8.9-11.4a1 1 0 0 0-.8-1.6h-5.4Z"/></svg>
-                  Frequent
-                </div>
-                <div class="chip" id="frequent-count">0</div>
-              </div>
-              <div class="frequent-list" id="frequent-list"></div>
-            </div>
-
+          <div class="dash-columns dash-columns-2">
             <div class="card">
               <div class="card-head">
                 <div class="card-title">
@@ -163,11 +151,13 @@
                   <svg viewBox="0 0 24 24" class="card-icon"><path d="M12 2.7 14.8 9.3l7.2.6-5.5 4.8 1.7 7-6.2-3.7-6.2 3.7 1.7-7L4 9.9l7.2-.6L12 2.7Z"/></svg>
                   Pinned
                 </div>
-                <button class="btn btn-ghost btn-sm" id="goto-projects">Manage all →</button>
+                <button class="btn btn-ghost btn-sm" id="goto-projects">Browse folders →</button>
               </div>
-              <div class="pinned-grid" id="pinned-grid"></div>
+              <div class="pinned-list" id="pinned-grid"></div>
             </div>
           </div>
+
+          <div class="dash-status" id="stat-grid"></div>
         </section>
 
         <!-- ───────── PROJECTS ───────── -->

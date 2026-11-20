@@ -55,10 +55,12 @@ All notable changes to this project are documented here. The format follows
   `aria-level`, `aria-expanded` and `aria-selected`, ↑/↓ navigation, and focus
   is restored after every re-render.
 
-- **Dashboard is now a launcher**: the folder tree, the hero search and the
-  quick-action pills are gone. The page shows **Frequent**, **Recent** and
-  **Pinned** folders side by side, each launching straight into an
-  installation.
+- **Dashboard rebuilt as a launchpad**: the rhetorical hero, the four big stat
+  cards and the three duplicated folder columns are gone. One search field now
+  launches straight from the Dashboard (type a folder name, ↑/↓ to pick, Enter
+  to open); `Ctrl+K` / `/` focus it. Below it sit a compact **Frequent** chip
+  strip (top 5 by launch count), and two clean lists — **Recent** and
+  **Pinned** — with compact pinned rows and a one-line status strip.
 - **Projects owns the hierarchy**: the tree that lived on the Workspace page
   now lives on Projects next to the indexed search, with roots added from the
   tree header and removed per root. The duplicate "Roots" card is gone.

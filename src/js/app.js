@@ -216,8 +216,8 @@ function wireGlobalKeys() {
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      goto("projects");
-      const input = $("#projects-search");
+      goto("dashboard");
+      const input = $("#dash-search");
       input?.focus();
       input?.select();
       return;
@@ -244,8 +244,8 @@ function wireGlobalKeys() {
     }
     if (!inField && e.key === "/") {
       e.preventDefault();
-      goto("projects");
-      $("#projects-search")?.focus();
+      goto("dashboard");
+      $("#dash-search")?.focus();
     }
   });
 }
@@ -343,29 +343,14 @@ function renderBadges() {
 
 /* ═══════════════ overview (dashboard) ═══════════════ */
 
-function statCard({ iconName, value, label, sub }) {
-  return `
-    <div class="stat-card">
-      <div class="stat-icon">${icon(iconName, 20)}</div>
-      <div>
-        <div class="stat-value">${esc(value)}</div>
-        <div class="stat-label">${esc(label)}</div>
-        <div class="stat-sub">${esc(sub)}</div>
-      </div>
-    </div>`;
-}
-
 function renderStats() {
-  const enabledMcp = state.versions.reduce((acc, v) => acc + v.mcp_enabled, 0);
-  const totalMcp = state.versions.reduce((acc, v) => acc + v.mcp_total, 0);
-  const localSkills = state.versions.reduce((acc, v) => acc + v.skills_local, 0);
-  const sharedSkills = state.versions.reduce((acc, v) => acc + v.skills_shared, 0);
-  const installing = state.versions.map((v) => v.name).join(" · ") || "none";
-  $("#stat-grid").innerHTML =
-    statCard({ iconName: "terminal", value: String(state.versions.length), label: "Installations", sub: installing }) +
-    statCard({ iconName: "server", value: String(state.mcps.length), label: "MCP servers", sub: `${enabledMcp} enabled` }) +
-    statCard({ iconName: "zap", value: String(state.skills.length), label: "Skills", sub: `${localSkills} local · ${sharedSkills} shared` }) +
-    statCard({ iconName: "star", value: String(state.pins.length), label: "Pinned projects", sub: "quick launch" });
+  const host = $("#stat-grid");
+  if (!host) return;
+  host.innerHTML = `
+    <span><b>${state.versions.length}</b> installation${state.versions.length === 1 ? "" : "s"}</span>
+    <span><b>${state.mcps.length}</b> MCP servers</span>
+    <span><b>${state.skills.length}</b> skills</span>
+    <span><b>${state.pins.length}</b> pinned</span>`;
 }
 
 function versionChipsHTML(path, compact = false) {
@@ -380,20 +365,17 @@ function versionChipsHTML(path, compact = false) {
 function renderPinned() {
   const grid = $("#pinned-grid");
   if (state.pins.length === 0) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><strong>No pinned folders yet</strong>Pin any folder from the Projects tree (the ☆ on a row) to keep it here, one click from a session.</div>`;
+    grid.innerHTML = `<div class="empty-state"><strong>No pinned folders</strong>Pin a folder from the Projects tree (the ☆ on a row) to keep it here.</div>`;
     return;
   }
   grid.innerHTML = state.pins.map((p) => `
-    <div class="pin-card" data-path="${esc(p.path)}">
-      <div class="pin-card-top">
+    <div class="pin-row" data-path="${esc(p.path)}">
+      <div>
         <div class="pin-name" title="${esc(p.path)}">${esc(p.label || basename(p.path))}</div>
-        <button class="mini-btn danger" data-unpin="${esc(p.path)}" title="Unpin">${icon("star", 13)}</button>
+        <div class="pin-path" title="${esc(p.path)}">${esc(truncateMiddle(p.path, 58))}</div>
       </div>
-      <div class="pin-path" title="${esc(p.path)}">${esc(truncateMiddle(p.path, 64))}</div>
-      <div class="pin-actions">
-        <div class="pin-vchips">${versionChipsHTML(p.path)}</div>
-        <button class="mini-btn" data-explorer="${esc(p.path)}" title="Open in Explorer">${icon("folder", 13)}</button>
-      </div>
+      <div class="pin-vchips">${versionChipsHTML(p.path)}${state.versions.length > 1 ? `<span class="chip pin-more" title="Also available in ${state.versions.length - 1} other installation${state.versions.length > 2 ? "s" : ""}">+${state.versions.length - 1}</span>` : ""}</div>
+      <button class="mini-btn danger" data-unpin="${esc(p.path)}" title="Unpin">${icon("star", 13)}</button>
     </div>`).join("");
 }
 
@@ -425,11 +407,41 @@ function debounce(fn, ms) {
 
 function wireDashboard() {
   $("#goto-projects")?.addEventListener("click", () => goto("projects"));
-  $("#hero-search-go")?.addEventListener("click", () => {
-    goto("projects");
-    const input = $("#projects-search");
-    input?.focus();
+
+  const input = $("#dash-search");
+  const results = $("#dash-results");
+  input?.addEventListener("input", debounce(() => renderDashboardSearch(input.value), 90));
+  input?.addEventListener("focus", () => {
+    if (input.value.trim()) renderDashboardSearch(input.value);
   });
+  input?.addEventListener("keydown", (e) => {
+    const items = $$(".dash-result", results);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (!items.length) return;
+      e.preventDefault();
+      state.searchSel = Math.max(-1, Math.min(items.length - 1,
+        state.searchSel + (e.key === "ArrowDown" ? 1 : -1)));
+      items.forEach((el, i) => el.classList.toggle("is-active", i === state.searchSel));
+      items[state.searchSel]?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const hit = state.results[state.searchSel >= 0 ? state.searchSel : 0];
+      if (hit) launchHit(hit);
+    } else if (e.key === "Escape") {
+      input.value = "";
+      renderDashboardSearch("");
+    }
+  });
+  results?.addEventListener("click", (e) => {
+    const row = e.target.closest(".dash-result");
+    if (!row) return;
+    const hit = state.results[Number(row.dataset.index)];
+    if (hit) launchHit(hit);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!e.target.closest("#dash-search-wrap")) results?.classList.add("is-hidden");
+  });
+
   $("#clear-recents-btn")?.addEventListener("click", async () => {
     const ok = await confirmDialog({
       title: "Clear launch history?",
@@ -445,8 +457,64 @@ function wireDashboard() {
     toast("History cleared", "ok");
   });
 
-  // delegated clicks for results + pinned + recents
+  // delegated clicks for launch/pin/copy from the lists
   document.addEventListener("click", onDelegatedAction);
+}
+
+/* Search and launch from the Dashboard itself: one type + Enter. */
+let dashSearchSeq = 0;
+
+async function renderDashboardSearch(query) {
+  const container = $("#dash-results");
+  if (!container) return;
+  const q = String(query ?? "").trim();
+  if (!q) {
+    dashSearchSeq++;
+    state.results = [];
+    state.searchSel = -1;
+    container.classList.add("is-hidden");
+    container.innerHTML = "";
+    return;
+  }
+  const seq = ++dashSearchSeq;
+  try {
+    const hits = await api.searchWorkspace(q, 40);
+    if (seq !== dashSearchSeq) return;
+    state.results = hits;
+  } catch (err) {
+    if (seq !== dashSearchSeq) return;
+    state.results = [];
+  }
+  state.searchSel = state.results.length ? 0 : -1;
+  if (!state.results.length) {
+    container.innerHTML = `<div class="dash-result"><div class="dash-result-copy"><div class="dash-result-name">No matches</div><div class="dash-result-path">Nothing indexed matches “${esc(q)}”.</div></div></div>`;
+  } else {
+    container.innerHTML = state.results.map((hit, i) => `
+      <div class="dash-result${i === 0 ? " is-active" : ""}" data-index="${i}" role="option" aria-selected="${i === 0}">
+        <div class="dash-result-copy">
+          <div class="dash-result-name">${esc(hit.name)}</div>
+          <div class="dash-result-path">${esc(hit.root ? `${basename(hit.root)} · ${hit.rel || ""}` : hit.path)}</div>
+        </div>
+        <span class="dash-result-kind">${hit.kind === "dir" ? "folder" : "file"}</span>
+      </div>`).join("");
+  }
+  container.classList.remove("is-hidden");
+}
+
+function launchHit(hit) {
+  if (!hit) return;
+  const version = defaultVersionId();
+  if (!version) {
+    toast("No installation detected", "error");
+    return;
+  }
+  const folder = hit.kind === "dir" ? hit.path : wsDirname(hit.path);
+  $("#dash-search")?.blur();
+  $("#dash-results")?.classList.add("is-hidden");
+  if ($("#dash-search")) $("#dash-search").value = "";
+  state.results = [];
+  state.searchSel = -1;
+  launchFolder(folder, version);
 }
 
 function onDelegatedAction(e) {
@@ -537,26 +605,18 @@ function frequentFolders() {
 }
 
 function renderFrequent() {
-  const host = $("#frequent-list");
+  const host = $("#frequent-chips");
+  const strip = $("#frequent-strip");
   if (!host) return;
   const all = frequentFolders();
-  const items = all.slice(0, 4);
-  const chip = $("#frequent-count");
-  if (chip) chip.textContent = all.length ? `${all.length} tracked` : "0";
-  if (!items.length) {
-    host.innerHTML = `<div class="empty-state"><strong>No history yet</strong>Folders you launch show up here.</div>`;
-    return;
-  }
+  const items = all.slice(0, 5);
+  if (strip) strip.classList.toggle("is-hidden", items.length === 0);
   host.innerHTML = items.map((f) => `
-    <div class="recent-row">
-      <span class="recent-dot" style="background:${vColor(f.version)}"></span>
-      <div style="min-width:0">
-        <div class="recent-name" title="${esc(f.path)}">${esc(f.label)}</div>
-        <div class="recent-path" title="${esc(f.path)}">${esc(truncateMiddle(f.path, 58))}</div>
-      </div>
-      <span class="recent-time">${f.count}×</span>
-      <button class="recent-again" data-launch="${esc(f.version)}" data-path="${esc(f.path)}" title="Open again in ${esc(f.version)}">Open</button>
-    </div>`).join("");
+    <button class="frequent-chip" data-launch="${esc(f.version || defaultVersionId() || "")}" data-path="${esc(f.path)}"
+            title="Open ${esc(f.path)} — launched ${f.count}×">
+      <i style="background:${vColor(f.version || defaultVersionId())}"></i>
+      <span>${esc(f.label)}</span><b>${f.count}×</b>
+    </button>`).join("");
 }
 
 let projectSearchSeq = 0;
@@ -3243,14 +3303,14 @@ function showShortcuts() {
     wide: true,
     bodyHTML: `
       <div class="shortcut-grid">
-        ${row(["Ctrl", "K"], "Focus the folder search on the Projects page")}
+        ${row(["Ctrl", "K"], "Search and launch a folder from the Dashboard")}
         ${row(["Ctrl", "Shift", "P"], "Open the command palette")}
         ${row(["Ctrl", "P"], "Open the folder palette")}
         ${row(["Ctrl", "1…9"], "Open the last used folder in installation 1…9")}
         ${row(["Alt", "1…9"], "Jump to Dashboard, Projects, Installations, AGENTS, Health, MCP, Skills, Settings")}
         ${row(["↑", "↓"], "Move through the folder tree or search results")}
         ${row(["Enter"], "Open the selected folder · Ctrl+Enter launches it")}
-        ${row(["/"], "Focus the folder search from anywhere")}
+        ${row(["/"], "Search and launch a folder from anywhere")}
         ${row(["?"], "Show this shortcut sheet")}
         ${row(["Esc"], "Close a dialog or the command palette")}
       </div>`,
