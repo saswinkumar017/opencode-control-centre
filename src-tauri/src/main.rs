@@ -856,6 +856,12 @@ fn main() {
                 let _ = app.global_shortcut().register(shortcut());
             }
 
+            // Start maximized: a normal decorated window filling the monitor,
+            // never a floating small window and never borderless fullscreen.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.maximize();
+            }
+
             // Hide instead of close → stays available in the tray.
             if let Some(window) = app.get_webview_window("main") {
                 let window_for_cb = window.clone();

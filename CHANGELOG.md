@@ -55,6 +55,9 @@ All notable changes to this project are documented here. The format follows
   `aria-level`, `aria-expanded` and `aria-selected`, ↑/↓ navigation, and focus
   is restored after every re-render.
 
+- **The app opens maximized**: on startup the main window is maximized to fill
+  the monitor as a normal decorated window — not a small floating window and
+  not borderless fullscreen.
 - **Dashboard rebuilt as a launchpad**: the rhetorical hero, the four big stat
   cards and the three duplicated folder columns are gone. One search field now
   launches straight from the Dashboard (type a folder name, ↑/↓ to pick, Enter
