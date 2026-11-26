@@ -58,6 +58,15 @@ All notable changes to this project are documented here. The format follows
 - **The app opens maximized**: on startup the main window is maximized to fill
   the monitor as a normal decorated window — not a small floating window and
   not borderless fullscreen.
+- **Model catalog pagination**: large catalogs are paged (25 / 50 / 100 rows or
+  All), with Previous / Next controls, a `page / pages` indicator and a
+  `1–50 of 386` range label. Changing a filter, installation or page size
+  resets to page 1.
+- **No more false "free" model labels**: the 2.x CLI does not report pricing, so
+  every model with an unknown price was labelled "free" — including paid
+  OpenRouter models. Costs are now a tri-state: reported free (`free`), reported
+  price, or **unknown (`–`)**. OpenRouter's explicit `:free` suffix is still
+  recognised as free, and cost parsing accepts numeric strings.
 - **Dashboard rebuilt as a launchpad**: the rhetorical hero, the four big stat
   cards and the three duplicated folder columns are gone. One search field now
   launches straight from the Dashboard (type a folder name, ↑/↓ to pick, Enter

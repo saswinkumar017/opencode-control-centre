@@ -759,7 +759,10 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 .ws-result-path { font-family: var(--mono); font-size: 10.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-result-kind { flex: 0 0 auto; font-size: 8.5px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase; color: var(--faint); padding: 2px 6px; border-radius: 99px; background: var(--bg-3); }
 .list-cap { padding: 8px 10px; font-size: var(--fs-xs); color: var(--faint); border-top: 1px solid var(--border); margin-top: 4px; }
-.model-num { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+.pagination { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.pagination .btn { min-width: 82px; }
+#models-page-label { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--fs-xs); padding: 0 4px; }
+.select-sm { height: 32px; min-width: 0; font-size: var(--fs-xs); padding: 0 8px; }
 .ws-search-empty { padding: 38px 22px; }
 
 .chip.chip-ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }

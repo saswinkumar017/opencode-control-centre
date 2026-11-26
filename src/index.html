@@ -249,7 +249,17 @@
             <table class="matrix" id="models-table"></table>
             <div class="matrix-foot">
               <span id="models-summary">–</span>
-              <span class="matrix-hint" id="models-hint">Runs <code>opencode models</code> on the selected installation.</span>
+              <div class="pagination">
+                <button class="btn btn-ghost btn-sm" id="models-prev" title="Previous page" disabled>‹ Previous</button>
+                <span id="models-page-label">1 / 1</span>
+                <button class="btn btn-ghost btn-sm" id="models-next" title="Next page" disabled>Next ›</button>
+                <select class="select select-sm" id="models-page-size" aria-label="Rows per page" title="Rows per page">
+                  <option value="25">25 / page</option>
+                  <option value="50" selected>50 / page</option>
+                  <option value="100">100 / page</option>
+                  <option value="0">All</option>
+                </select>
+              </div>
             </div>
           </div>
         </section>

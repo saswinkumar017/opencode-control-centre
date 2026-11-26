@@ -20,6 +20,10 @@ pub struct ModelInfo {
     pub output_limit: u64,
     pub input_cost: f64,
     pub output_cost: f64,
+    /// True only when the CLI actually reported cost data. A missing cost must
+    /// never be presented as "free" — that is how paid OpenRouter models were
+    /// being mislabelled.
+    pub cost_known: bool,
     pub status: String,
 }
 
@@ -156,8 +160,11 @@ fn balanced(text: &str) -> bool {
     false
 }
 
-fn num(value: &Value, key: &str) -> f64 {
-    value.get(key).and_then(|v| v.as_f64()).unwrap_or(0.0)
+fn num(value: &Value, key: &str) -> Option<f64> {
+    let field = value.get(key)?;
+    field
+        .as_f64()
+        .or_else(|| field.as_str().and_then(|s| s.parse::<f64>().ok()))
 }
 
 /// Parse the CLI output. Without `--verbose` it is one `provider/model` per
@@ -219,8 +226,12 @@ fn apply_json(model: &mut ModelInfo, value: &Value) {
         model.output_limit = limit.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
     }
     if let Some(cost) = value.get("cost") {
-        model.input_cost = num(cost, "input");
-        model.output_cost = num(cost, "output");
+        // Only claim the price is known when the CLI actually reported it.
+        if let (Some(input), Some(output)) = (num(cost, "input"), num(cost, "output")) {
+            model.input_cost = input;
+            model.output_cost = output;
+            model.cost_known = true;
+        }
     }
 }
 
@@ -311,6 +322,36 @@ mod tests {
         let models = parse_models_output(raw);
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].model, "beam-free");
+    }
+
+    #[test]
+    fn missing_cost_is_not_known_free() {
+        // 2.x CLI output has no JSON cost block: every model must keep
+        // cost_known = false so the UI cannot claim it is free.
+        let models = parse_models_output(
+            "openrouter/~anthropic/claude-opus-latest\nopenrouter/google/gemma-4-31b-it:free\n",
+        );
+        assert_eq!(models.len(), 2);
+        assert!(!models[0].cost_known);
+        assert!(!models[1].cost_known);
+    }
+
+    #[test]
+    fn verbose_cost_is_parsed_and_known() {
+        let raw = "opencode/beam-free\n{\n  \"name\": \"Beam Free\",\n  \"cost\": {\"input\": 0, \"output\": 0}\n}\n";
+        let models = parse_models_output(raw);
+        assert!(models[0].cost_known);
+        assert_eq!(models[0].input_cost, 0.0);
+        assert_eq!(models[0].output_cost, 0.0);
+    }
+
+    #[test]
+    fn string_costs_are_parsed() {
+        let raw = "openrouter/x\n{\n  \"cost\": {\"input\": \"0.000003\", \"output\": \"0.000015\"}\n}\n";
+        let models = parse_models_output(raw);
+        assert!(models[0].cost_known);
+        assert!((models[0].input_cost - 0.000003).abs() < 1e-9);
+        assert!((models[0].output_cost - 0.000015).abs() < 1e-9);
     }
 
     #[test]

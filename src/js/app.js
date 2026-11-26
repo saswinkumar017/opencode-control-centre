@@ -34,7 +34,7 @@ const state = {
   results: [],
   searchSel: -1,
   loading: false,
-  models: { catalog: null, versionId: null, loading: false },
+  models: { catalog: null, versionId: null, loading: false, page: 1, pageSize: 50 },
   tree: {
     stats: null,
     roots: [],
@@ -1728,8 +1728,21 @@ function modelsVersionId() {
 function wireModelsPage() {
   $("#btn-models-refresh")?.addEventListener("click", () => loadModels(true));
   $("#models-version")?.addEventListener("change", () => loadModels(false));
-  $("#models-provider")?.addEventListener("change", () => renderModels());
-  $("#models-filter")?.addEventListener("input", debounce(renderModels, 80));
+  $("#models-provider")?.addEventListener("change", () => { state.models.page = 1; renderModels(); });
+  $("#models-filter")?.addEventListener("input", debounce(() => { state.models.page = 1; renderModels(); }, 80));
+  $("#models-prev")?.addEventListener("click", () => {
+    state.models.page = Math.max(1, state.models.page - 1);
+    renderModels();
+  });
+  $("#models-next")?.addEventListener("click", () => {
+    state.models.page += 1;
+    renderModels();
+  });
+  $("#models-page-size")?.addEventListener("change", (e) => {
+    state.models.pageSize = Number(e.target.value) || 0;
+    state.models.page = 1;
+    renderModels();
+  });
 }
 
 function renderModelsVersionOptions() {
@@ -1752,6 +1765,7 @@ async function loadModels(refresh) {
   btn?.classList.add("spinning");
   btn?.setAttribute("disabled", "disabled");
   state.models.loading = true;
+  state.models.page = 1;
   renderModels();
   try {
     const catalog = await api.listModels(version, refresh);
@@ -1768,6 +1782,22 @@ async function loadModels(refresh) {
     btn?.classList.remove("spinning");
     btn?.removeAttribute("disabled");
   }
+}
+
+/* Never show "free" when the CLI did not report a price: unknown is unknown.
+   OpenRouter marks genuinely free tiers with a `:free` suffix in the id. */
+function costLabel(m) {
+  if (m.cost_known) {
+    return m.input_cost || m.output_cost ? `${m.input_cost} / ${m.output_cost}` : "free";
+  }
+  return /:free$/i.test(m.id || "") ? "free" : "–";
+}
+
+function setPageControls(page, pages) {
+  const label = $("#models-page-label");
+  if (label) label.textContent = `${page} / ${pages}`;
+  $("#models-prev")?.toggleAttribute("disabled", page <= 1);
+  $("#models-next")?.toggleAttribute("disabled", page >= pages);
 }
 
 function renderModels() {
@@ -1796,11 +1826,13 @@ function renderModels() {
   if (!catalog) {
     table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>${state.models.loading ? "Reading the catalog…" : "No catalog loaded"}</strong>${state.models.loading ? "Asking the installation for its models." : "Press Refresh to read the model list from the installation."}</div></td></tr></tbody>`;
     $("#models-summary").textContent = state.models.loading ? "Loading…" : "–";
+    setPageControls(1, 1);
     return;
   }
   if (catalog.error) {
     table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>Could not read the catalog</strong>${esc(catalog.error)}</div></td></tr></tbody>`;
     $("#models-summary").textContent = catalog.version_name;
+    setPageControls(1, 1);
     return;
   }
 
@@ -1810,6 +1842,13 @@ function renderModels() {
     return `${m.id} ${m.name}`.toLowerCase().includes(filter);
   });
 
+  // Paginate large catalogs (OpenRouter alone can add hundreds of models).
+  const pageSize = state.models.pageSize || 0;
+  const pages = pageSize ? Math.max(1, Math.ceil(models.length / pageSize)) : 1;
+  state.models.page = Math.min(Math.max(1, state.models.page), pages);
+  const start = pageSize ? (state.models.page - 1) * pageSize : 0;
+  const visible = pageSize ? models.slice(start, start + pageSize) : models;
+
   if (!models.length) {
     table.innerHTML = `<tbody><tr><td><div class="empty-state"><strong>No models</strong>Nothing matches this filter.</div></td></tr></tbody>`;
   } else {
@@ -1817,7 +1856,7 @@ function renderModels() {
       <thead><tr>
         <th>Model</th><th>Provider</th><th>Context</th><th>Max output</th><th>Cost in / out</th><th>Status</th>
       </tr></thead>
-      <tbody>${models.map((m) => `
+      <tbody>${visible.map((m) => `
         <tr>
           <td>
             <div class="matrix-name">${esc(m.name || m.model)}</div>
@@ -1826,17 +1865,17 @@ function renderModels() {
           <td><span class="chip">${esc(m.provider)}</span></td>
           <td class="model-num">${m.context ? m.context.toLocaleString() : "–"}</td>
           <td class="model-num">${m.output_limit ? m.output_limit.toLocaleString() : "–"}</td>
-          <td class="model-num">${m.input_cost || m.output_cost ? `${m.input_cost} / ${m.output_cost}` : "free"}</td>
+          <td class="model-num">${costLabel(m)}</td>
           <td>${m.status ? `<span class="ws-tag">${esc(m.status)}</span>` : "–"}</td>
         </tr>`).join("")}</tbody>`;
   }
 
-  const shown = models.length;
   const total = catalog.models?.length ?? 0;
-  $("#models-summary").textContent = shown === total
-    ? `${total} model${total === 1 ? "" : "s"}`
-    : `${shown} of ${total} models`;
-  $("#models-hint").innerHTML = `From <code>${esc(catalog.version_id)} models</code>${catalog.refreshed ? " · refreshed" : ""}.`;
+  const range = models.length ? `${start + 1}–${start + visible.length} of ${models.length}` : "0";
+  $("#models-summary").textContent = models.length === total
+    ? `${total} model${total === 1 ? "" : "s"} · showing ${range}`
+    : `${models.length} of ${total} models · showing ${range}`;
+  setPageControls(state.models.page, pages);
 }
 
 function wireAgentsPage() {
