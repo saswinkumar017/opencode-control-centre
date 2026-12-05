@@ -95,7 +95,9 @@ fn run_models(binary: &str, kind: &str, refresh: bool, verbose: bool) -> Result<
         use std::os::windows::process::CommandExt;
         child.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let mut child = child.spawn().map_err(|e| format!("Could not run the installation: {e}"))?;
+    let mut child = child
+        .spawn()
+        .map_err(|e| format!("Could not run the installation: {e}"))?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -236,13 +238,7 @@ fn apply_json(model: &mut ModelInfo, value: &Value) {
 }
 
 /// Build the catalog for one installation.
-pub fn catalog(
-    version_id: &str,
-    version_name: &str,
-    binary: &str,
-    kind: &str,
-    refresh: bool,
-) -> ModelCatalog {
+pub fn catalog(version_id: &str, version_name: &str, binary: &str, kind: &str, refresh: bool) -> ModelCatalog {
     let mut catalog = ModelCatalog {
         version_id: version_id.to_string(),
         version_name: version_name.to_string(),
@@ -328,9 +324,8 @@ mod tests {
     fn missing_cost_is_not_known_free() {
         // 2.x CLI output has no JSON cost block: every model must keep
         // cost_known = false so the UI cannot claim it is free.
-        let models = parse_models_output(
-            "openrouter/~anthropic/claude-opus-latest\nopenrouter/google/gemma-4-31b-it:free\n",
-        );
+        let models =
+            parse_models_output("openrouter/~anthropic/claude-opus-latest\nopenrouter/google/gemma-4-31b-it:free\n");
         assert_eq!(models.len(), 2);
         assert!(!models[0].cost_known);
         assert!(!models[1].cost_known);
@@ -366,16 +361,27 @@ mod tests {
     #[ignore]
     fn reads_a_real_installation() {
         for (id, binary) in [
-            ("opencode-v2", r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode-v2.cmd"),
-            ("opencode", r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode.cmd"),
+            (
+                "opencode-v2",
+                r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode-v2.cmd",
+            ),
+            (
+                "opencode",
+                r"C:\Users\aswin-kumar-s\.opencode-versions\bin\opencode.cmd",
+            ),
         ] {
             let catalog = catalog(id, id, binary, "cmd", false);
             println!("{id}: error={:?} models={}", catalog.error, catalog.models.len());
             for model in catalog.models.iter().take(3) {
                 println!(
                     "  {} provider={} name={:?} ctx={} out={} cost={}/{}",
-                    model.id, model.provider, model.name, model.context, model.output_limit,
-                    model.input_cost, model.output_cost
+                    model.id,
+                    model.provider,
+                    model.name,
+                    model.context,
+                    model.output_limit,
+                    model.input_cost,
+                    model.output_cost
                 );
             }
             assert!(catalog.error.is_none(), "{id}: {:?}", catalog.error);

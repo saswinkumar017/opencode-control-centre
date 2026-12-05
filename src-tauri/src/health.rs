@@ -115,11 +115,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
             format!("shared-home-{}", ids.join("-")),
             "warn",
             "Installations share one config home",
-            format!(
-                "{} share {}. Editing one changes all.",
-                ids.join(", "),
-                dir
-            ),
+            format!("{} share {}. Editing one changes all.", ids.join(", "), dir),
             None,
             Some("installations"),
             Some("Review installations"),
@@ -177,10 +173,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 format!("skill-link-missing-{}-{}", v.id, sanitize_id(&link)),
                 "warn",
                 format!("Missing shared skills folder in {}", v.id),
-                format!(
-                    "{} is missing. Linked skills unavailable.",
-                    link
-                ),
+                format!("{} is missing. Linked skills unavailable.", link),
                 Some(&v.id),
                 Some("skills"),
                 Some("Review skills"),
@@ -219,10 +212,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
         out.push(diag(
             "agents-global-missing",
             "info",
-            format!(
-                "No global AGENTS.md for {}",
-                missing_agents.join(", ")
-            ),
+            format!("No global AGENTS.md for {}", missing_agents.join(", ")),
             "Create a global file on the AGENTS page.",
             None,
             Some("agents"),
@@ -237,11 +227,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                     format!("agents-large-{}", v.id),
                     "warn",
                     format!("Large global AGENTS.md in {}", v.id),
-                    format!(
-                        "{} is {}. Trim it.",
-                        path.display(),
-                        human_size(meta.len())
-                    ),
+                    format!("{} is {}. Trim it.", path.display(), human_size(meta.len())),
                     Some(&v.id),
                     Some("agents"),
                     Some("Review AGENTS.md"),
@@ -337,10 +323,7 @@ pub fn analyze(versions: &[detect::VersionInfo], roots: &[String], index_built_a
                 backups.len(),
                 if backups.len() == 1 { "" } else { "s" }
             ),
-            format!(
-                "{} of backups. Keeps 30 per install.",
-                human_size(total)
-            ),
+            format!("{} of backups. Keeps 30 per install.", human_size(total)),
             None,
             Some("settings"),
             Some("Manage backups"),

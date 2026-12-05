@@ -6,6 +6,7 @@ mod detect;
 mod health;
 mod indexf;
 mod launch;
+mod memory;
 mod models;
 mod store;
 mod workspace;
@@ -993,6 +994,19 @@ fn main() {
             create_shortcut,
             open_shared_skills_dir,
             export_settings,
+            memory::memory_snapshot,
+            memory::memory_memories,
+            memory::memory_memory,
+            memory::memory_lessons,
+            memory::memory_lesson_search,
+            memory::memory_sessions,
+            memory::memory_observations,
+            memory::memory_graph,
+            memory::memory_audit,
+            memory::memory_search,
+            memory::memory_remember,
+            memory::memory_forget,
+            memory::memory_lesson_forget,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenCode Control Centre");

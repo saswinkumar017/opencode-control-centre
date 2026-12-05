@@ -321,7 +321,10 @@ fn validated_folder_name(name: &str) -> Result<String, String> {
     if trimmed == "." || trimmed == ".." {
         return Err("Folder name is invalid".into());
     }
-    if trimmed.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
         return Err("Folder name cannot contain / \\ : * ? \" < > |".into());
     }
     let cleaned = trimmed.trim_end_matches([' ', '.']);

@@ -61,6 +61,48 @@ export const api = {
   getConfigRaw: (version_id) => invoke("get_config_raw", { versionId: version_id }),
   saveConfigRaw: (version_id, text) => invoke("save_config_raw", { versionId: version_id, text }),
 
+  memorySnapshot: () => invoke("memory_snapshot"),
+  memoryMemories: (query, limit, offset, latest, project, facets) => invoke("memory_memories", {
+    query: query ?? null, limit: limit ?? 25, offset: offset ?? 0, latest: latest ?? false,
+    project: project ?? null, facets: facets === true,
+  }),
+  memoryMemory: (id, project) => invoke("memory_memory", { id, project: project ?? null }),
+  memoryLessons: (limit, project) => invoke("memory_lessons", { limit: limit ?? 500, project: project ?? null }),
+  memoryLessonSearch: (query, limit, project) => invoke("memory_lesson_search", {
+    query, limit: limit ?? 20, project: project ?? null,
+  }),
+  memorySessions: (query, limit, cursor, project, facets) => invoke("memory_sessions", {
+    query: query ?? null, limit: limit ?? 100, cursor: cursor ?? null, project: project ?? null,
+    facets: facets === true,
+  }),
+  memoryObservations: (session_id, project) => invoke("memory_observations", {
+    sessionId: session_id, project: project ?? null,
+  }),
+  memoryGraph: (query, node_type, limit, offset, project) => invoke("memory_graph", {
+    query: query ?? null, nodeType: node_type ?? null, limit: limit ?? 100, offset: offset ?? 0,
+    project: project ?? null,
+  }),
+  memoryAudit: (limit, query, operation, project) => invoke("memory_audit", {
+    limit: limit ?? 100, query: query ?? null, operation: operation ?? null, project: project ?? null,
+  }),
+  memorySearch: (query, limit, project) => invoke("memory_search", {
+    query, limit: limit ?? 20, project: project ?? null,
+  }),
+  memoryRemember: (payload) => invoke("memory_remember", {
+    content: payload.content,
+    memoryType: payload.memoryType ?? null,
+    concepts: payload.concepts ?? null,
+    files: payload.files ?? null,
+    project: payload.project ?? null,
+  }),
+  memoryForget: (memory_ids, reason, confirm, project) => invoke("memory_forget", {
+    memoryIds: memory_ids, reason: reason ?? null, confirm: confirm === true,
+    project: project ?? null,
+  }),
+  memoryLessonForget: (lesson_id, confirm, project) => invoke("memory_lesson_forget", {
+    lessonId: lesson_id, confirm: confirm === true, project: project ?? null,
+  }),
+
   backupAll: () => invoke("backup_all"),
   listBackups: () => invoke("list_backups"),
   restoreBackup: (id) => invoke("restore_backup", { id }),

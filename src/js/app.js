@@ -3,6 +3,7 @@ import {
   $, $$, esc, icon, toast, openModal, confirmDialog,
   timeAgo, formatTime, basename, truncateMiddle, copyText,
 } from "./ui.js";
+import { initMemoryPage, showMemoryPage } from "./memory.js";
 
 /* ═══════════════════════════════════════════════════════════════
    OpenCode Control Centre — application logic
@@ -65,6 +66,7 @@ async function init() {
   wireSettingsPage();
   wireHealthPage();
   wireAgentsPage();
+  initMemoryPage();
   wireGlobalKeys();
 
   // Off means removed completely: delete any disabled MCP entries left over
@@ -169,6 +171,7 @@ async function refreshMatrixData() {
 const PAGE_TITLES = {
   dashboard: "Dashboard",
   projects: "Projects",
+  memory: "Memory",
   versions: "Installations",
   models: "Models",
   agents: "AGENTS.md",
@@ -185,6 +188,7 @@ function goto(page) {
   const heading = $(".page.active .page-title")?.textContent?.trim();
   $("#topbar-title").textContent = heading || PAGE_TITLES[page] || page;
   if (page === "health") refreshHealth();
+  if (page === "memory") showMemoryPage();
   if (page === "projects") ensureProjectPage();
   if (page === "models") {
     renderModels();
@@ -242,7 +246,7 @@ function wireGlobalKeys() {
       showShortcuts();
       return;
     }
-    if (!inField && e.key === "/") {
+    if (!inField && e.key === "/" && state.page !== "memory") {
       e.preventDefault();
       goto("dashboard");
       $("#dash-search")?.focus();

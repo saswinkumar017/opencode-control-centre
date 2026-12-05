@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 const files = [
   "src/js/app.js",
   "src/js/api.js",
+  "src/js/memory.js",
   "src/js/ui.js",
   "src/theme-init.js",
 ];
