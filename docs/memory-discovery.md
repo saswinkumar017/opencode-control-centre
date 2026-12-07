@@ -343,3 +343,114 @@ delete, so the selector does not show a stale count.
   states, persistence across reload, and offline/restart recovery.
 - Unscoped admin endpoints (`counts`, viewer snapshot, snapshot create/restore)
   require `project=*` and return 400 without it.
+
+## 12. Project links and the managed AGENTS.md block
+
+This section records the discovery and contract decisions for explicit
+project-to-agentmemory links. It complements, and does not replace, the
+isolation evidence above.
+
+### 12.1 Verified map
+
+- The Control Centre already owns a project registry: `agents_projects` in the
+  store is the list shown on the AGENTS.md page, and the Memory scope selector
+  reads the same registry plus live facets. There is no second project list.
+- OpenCode V2 layers `AGENTS.md`: the global file first, then every `AGENTS.md`
+  from the workspace toward the home or project root. The project-root file is
+  the guidance target; a directory's `AGENTS.md` wins over its `CLAUDE.md`.
+- The agentmemory MCP server is declared once, globally, as a local stdio
+  entry. Project linking is therefore a registry and guidance feature, not a
+  per-project MCP entry.
+- The installed standalone MCP bridge forwards `project` for `memory_save`
+  and the lesson tools, but not for `memory_recall`, `memory_smart_search`,
+  `memory_sessions`, `memory_export`, `memory_audit`, or
+  `memory_governance_delete`. The service rejects those calls without a
+  project, and the bridge silently falls back to a local KV. The Control
+  Centre's Rust proxy always sends the project and is the reliable path for
+  scoped reads and deletes. The managed block still tells agents to pass
+  `project` because the schema requires it and a corrected bridge will use
+  it; a failed recall must never block the task.
+- The live MCP bridge exposes 54 tools. `memory_recall`, `memory_smart_search`,
+  `memory_lesson_recall` and `memory_sessions` require a `project`;
+  `memory_save` and `memory_lesson_save` accept one; `memory_lesson_recall`
+  also requires a non-empty query. The shipped `REFERENCE.md` is stale on some
+  of these parameters, so the live schemas were used as the source.
+- Real project `AGENTS.md` files are 1.5-17.6 KB and 36-305 lines. Several
+  already contain managed marker blocks from other tools, and one contains a
+  large `agentmemory` block. The new markers are therefore namespaced to the
+  Control Centre rather than reusing `agentmemory:start`.
+- Automatic capture attribution is not reliable enough to be the owner key: the
+  capture plugin derives a name from git or the working directory, while a
+  separate project-memory plugin uses an explicit UUID. Explicit tool calls
+  guided by the managed block are the primary path.
+
+### 12.2 Owner key
+
+- The default owner key is the backend-normalized canonical project path
+  (trim, `\` to `/`, collapse duplicate separators preserving UNC, lowercase
+  the drive letter, strip a trailing separator except at a drive root,
+  lowercase the rest).
+- A link may store an explicit override chosen at link time. The override is
+  normalized the same way, must not be a reserved scope (`*`, `__all__`,
+  `__global__`, `__legacy__`), and must be unique across linked projects.
+- A rename or move is an explicit re-link, not a silent re-key. Multiple
+  checkouts of one repository stay separate projects by default.
+
+### 12.3 Link model
+
+The store keeps `agents_projects` unchanged for compatibility and adds
+`project_links`, keyed by a case-insensitive path identity. A link never exists
+without its project. States are computed from evidence, in this order: folder
+missing, AGENTS.md unreadable, markers malformed, block missing, block
+modified (hash mismatch), block newer than the app, block key mismatch, block
+stale, block current. A block without a link is `orphaned`; a link without a
+block is `missing`.
+
+Unlink removes the link and the managed block after confirmation. Removing
+only the block leaves the link in a `missing` state. Neither action deletes
+memory records, and the project stays in the AGENTS.md list until the user
+removes it. A linked project cannot be removed from that list.
+
+### 12.4 Managed block contract
+
+- Markers: `<!-- opencode-control-centre:agentmemory:start -->` and the
+  matching end marker. Exactly one of each is required; duplicates,
+  reversal, or incomplete pairs are refused without writing.
+- Metadata lines inside the block carry the block version, the owner key, and
+  an FNV-1a content hash. Any edit inside the block is detected as a hash
+  mismatch and requires explicit confirmation before replacement.
+- One renderer in `project_link.rs` is the source of truth. It contains the
+  owner key and scope rules, recall and save triggers, real tool names,
+  memory hygiene, never-store rules, failure behaviour, and a conditional
+  note about automatic capture. It contains no secret, endpoint, port, or
+  absolute service URL.
+- Writes preserve text outside the block byte-for-byte, preserve CRLF or LF
+  from the existing file, keep a missing final newline sensible, refuse files
+  over 2 MB or non-UTF-8 files, and create a timestamped backup before writing.
+- Applying the same block twice is idempotent; a stale version is upgraded in
+  place; removing the block restores the surrounding text.
+
+### 12.5 What "linked" means
+
+A project is linked when the store has a link entry for it and its AGENTS.md
+contains the current managed block for that owner key. The badge distinguishes
+the partial states above so the UI never claims a healthy link from the store
+entry alone. Memory calls still go through the existing scoped Memory
+workspace; linking never widens a scope, and the UI cannot change the owner key
+of a record-addressed mutation.
+
+### 12.6 Verification evidence
+
+- Repository checks: `npm run check`, 83 Rust tests (82 passed, 1 pre-existing
+  ignored), `cargo clippy -D warnings`, and `cargo fmt --check` all pass.
+- Managed-block tests cover byte-identical second apply, a v0 to v1 upgrade,
+  removal restoring surrounding text, malformed and duplicate markers refused
+  without a write, CRLF and LF preservation, a file without a final newline,
+  the 2 MB limit, edited-block force confirmation, override-key defaulting,
+  and an absence of endpoint, port, or secret markers in the rendered block.
+- Live isolation probe with two disposable project keys: each record was read
+  under its own project, the other project received 404 for the same ID in
+  both directions, both records were deleted afterwards, and a final read
+  returned 404. No probe records remain.
+
+

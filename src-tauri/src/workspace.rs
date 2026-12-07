@@ -164,6 +164,16 @@ fn ensure_within(path: &Path, roots: &[String]) -> Result<PathBuf, String> {
     Err("Path is outside the configured workspaces".into())
 }
 
+/// Resolve a folder against the configured workspace roots and return a clean
+/// canonical path for storage and display.
+pub fn validated_folder(folder: &str, roots: &[String]) -> Result<String, String> {
+    let dir = ensure_within(Path::new(folder), roots)?;
+    if !dir.is_dir() {
+        return Err("Selected path is not a folder".into());
+    }
+    Ok(display_path(&dir))
+}
+
 fn root_for(path: &str, roots: &[String]) -> Option<String> {
     roots.iter().find(|r| is_under(path, r)).cloned()
 }
@@ -490,6 +500,20 @@ mod tests {
         let roots = vec![root.to_string_lossy().to_string()];
         let err = list_dir(&outside.to_string_lossy(), &roots).unwrap_err();
         assert!(err.contains("outside"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validated_folder_accepts_inside_and_rejects_outside() {
+        let root = temp_dir("validated");
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let roots = vec![root.to_string_lossy().to_string()];
+        let clean = validated_folder(&project.to_string_lossy(), &roots).unwrap();
+        assert!(clean.to_ascii_lowercase().ends_with("project"));
+        let outside = root.parent().unwrap().to_path_buf();
+        assert!(validated_folder(&outside.to_string_lossy(), &roots).is_err());
+        assert!(validated_folder(&root.join("missing").to_string_lossy(), &roots).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

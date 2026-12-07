@@ -14,7 +14,7 @@ const SCOPE_STORAGE_KEY = "occ.memory.scope";
 
 const m = {
   started: false,
-  scope: { mode: "all", key: null, known: [], loading: false, error: null, token: 0 },
+  scope: { mode: "all", key: null, known: [], linked: new Set(), loading: false, error: null, token: 0 },
   view: "overview",
   snapshot: null,
   snapshotAt: 0,
@@ -410,14 +410,22 @@ function renderScope() {
     `<option value="legacy">Unattributed (legacy)</option>`,
     `<option value="global">Global</option>`,
   ];
-  if (m.scope.known.length) {
-    options.push(`<optgroup label="Projects">`);
-    for (const entry of m.scope.known) {
-      const count = entry.count ? ` (${numberText(entry.count)})` : "";
-      options.push(`<option value="project:${esc(entry.value)}">${esc(snippet(entry.value, 60))}${count}</option>`);
+  const linked = m.scope.known.filter((entry) => m.scope.linked.has(entry.value));
+  const other = m.scope.known.filter((entry) => !m.scope.linked.has(entry.value));
+  const group = (label, entries) => {
+    if (!entries.length) return;
+    options.push(`<optgroup label="${esc(label)}">`);
+    for (const entry of entries) {
+      const suffix = entry.count
+        ? ` (${numberText(entry.count)})`
+        : m.scope.linked.has(entry.value) ? " (linked)" : "";
+      const text = entry.label ? `${entry.label} — ${snippet(entry.value, 44)}` : snippet(entry.value, 60);
+      options.push(`<option value="project:${esc(entry.value)}">${esc(text)}${suffix}</option>`);
     }
     options.push(`</optgroup>`);
-  }
+  };
+  group("Linked projects", linked);
+  group("Projects", other);
   options.push(`<option value="custom">Custom project key...</option>`);
   select.innerHTML = options.join("");
   // Keep a custom project visible even before its first record exists.
@@ -448,12 +456,18 @@ async function loadScopeOptions() {
   m.scope.loading = true;
   const token = m.scope.token;
   try {
-    const [memories, sessions] = await Promise.all([
+    // Facets describe records that exist. The project registry describes links
+    // that exist even before the first record, so neither source can replace
+    // the other. A failure in one still leaves the other usable.
+    const [memories, sessions, links] = await Promise.allSettled([
       call(() => api.memoryMemories(null, 25, 0, false, "*", true)),
       call(() => api.memorySessions(null, 25, null, "*", true)),
+      api.listProjectLinks(),
     ]);
     if (token !== m.scope.token) return;
     const tally = new Map();
+    const labels = new Map();
+    const linked = new Set();
     const add = (facets) => {
       for (const entry of Array.isArray(facets?.projects) ? facets.projects : []) {
         const value = normalizeProjectKey(entry?.value);
@@ -461,12 +475,28 @@ async function loadScopeOptions() {
         tally.set(value, (tally.get(value) || 0) + (Number(entry.count) || 0));
       }
     };
-    add(memories.facets);
-    add(sessions.facets);
+    if (memories.status === "fulfilled") add(memories.value.facets);
+    if (sessions.status === "fulfilled") add(sessions.value.facets);
+    if (links.status === "fulfilled" && Array.isArray(links.value)) {
+      for (const entry of links.value) {
+        if (!entry?.linked || !entry.key) continue;
+        const value = normalizeProjectKey(entry.key);
+        if (!value) continue;
+        linked.add(value);
+        if (entry.label) labels.set(value, entry.label);
+        if (!tally.has(value)) tally.set(value, 0);
+      }
+    }
     m.scope.known = [...tally.entries()]
-      .map(([value, count]) => ({ value, count }))
-      .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
-    m.scope.error = null;
+      .map(([value, count]) => ({ value, count, label: labels.get(value) ?? null }))
+      .sort((a, b) => Number(linked.has(b.value)) - Number(linked.has(a.value))
+        || b.count - a.count
+        || a.value.localeCompare(b.value));
+    m.scope.linked = linked;
+    const facetFailures = [memories, sessions].filter((entry) => entry.status === "rejected");
+    m.scope.error = facetFailures.length === 2
+      ? normalizeError(facetFailures[0].reason)
+      : null;
   } catch (err) {
     if (token === m.scope.token) m.scope.error = normalizeError(err);
   } finally {
@@ -2559,5 +2589,20 @@ export function showMemoryPage() {
   if (m.snapshotAt && Date.now() - m.snapshotAt > 120000 && !m.loading.overview) {
     loadOverview({ silent: true });
   }
+}
+
+/// Navigate the Memory workspace to an explicit project scope. The caller
+/// switches pages first; this only changes the scope, never widens it.
+export async function focusProjectScope(key) {
+  const normalized = normalizeProjectKey(key);
+  if (!normalized) throw new Error("Invalid project key.");
+  await setScope("project", normalized);
+}
+
+/// Re-read the project registry and record facets after a link changes.
+/// No-op until the Memory page has been opened once.
+export function refreshScopeOptions() {
+  if (!m.started) return;
+  loadScopeOptions();
 }
 

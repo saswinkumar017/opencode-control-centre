@@ -21,6 +21,16 @@ export const api = {
   deleteAgents: (path) => invoke("delete_agents", { path }),
   addAgentsProject: (path) => invoke("add_agents_project", { path }),
   removeAgentsProject: (path) => invoke("remove_agents_project", { path }),
+  listProjectLinks: () => invoke("list_project_links"),
+  previewProjectLink: (path, key_override) => invoke("preview_project_link", {
+    path, keyOverride: key_override ?? null,
+  }),
+  applyProjectLink: (path, key_override, force) => invoke("apply_project_link", {
+    path, keyOverride: key_override ?? null, force: force === true,
+  }),
+  removeProjectBlock: (path) => invoke("remove_project_block", { path }),
+  unlinkProject: (path) => invoke("unlink_project", { path }),
+  projectMemoryKey: (path) => invoke("project_memory_key", { path }),
   openAgentsBackupsDir: () => invoke("open_agents_backups_dir"),
 
   listPins: () => invoke("list_pins"),

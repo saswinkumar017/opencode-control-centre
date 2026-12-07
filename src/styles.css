@@ -577,6 +577,11 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 .agents-editor { min-height: 330px; white-space: pre-wrap; overflow-wrap: break-word; }
 .agents-editor-path { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); background: var(--field); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
 .agents-editor-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.agents-memory-badge { font-size: 9px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; padding: 2px 7px; border-radius: 99px; border: 1px solid var(--border-strong); color: var(--faint); }
+.agents-memory-badge.linked { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.agents-memory-badge.attention { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.project-link-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.project-link-status .vc-error { flex: 1 1 100%; }
 
 /* ══════════ command palette ══════════ */
 

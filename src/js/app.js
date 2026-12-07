@@ -3,7 +3,7 @@ import {
   $, $$, esc, icon, toast, openModal, confirmDialog,
   timeAgo, formatTime, basename, truncateMiddle, copyText,
 } from "./ui.js";
-import { initMemoryPage, showMemoryPage } from "./memory.js";
+import { initMemoryPage, showMemoryPage, focusProjectScope, refreshScopeOptions } from "./memory.js";
 
 /* ═══════════════════════════════════════════════════════════════
    OpenCode Control Centre — application logic
@@ -31,6 +31,7 @@ const state = {
   diagnostics: [],
   healthCheckedAt: 0,
   agents: [],
+  projectLinks: [],
   appInfo: null,
   results: [],
   searchSel: -1,
@@ -1904,7 +1905,9 @@ async function addAgentsProject() {
 
 async function refreshAgents() {
   try {
-    state.agents = await api.listAgents();
+    const [agents, links] = await Promise.all([api.listAgents(), api.listProjectLinks()]);
+    state.agents = agents;
+    state.projectLinks = links;
     renderAgents();
     renderBadges();
   } catch (err) {
@@ -1934,10 +1937,12 @@ function renderAgents() {
   if (!host || !summary) return;
 
   const all = state.agents ?? [];
+  const projectLinks = state.projectLinks ?? [];
   const global = all.filter((a) => a.scope === "global");
   const projects = all.filter((a) => a.scope === "project");
   const ready = all.filter((a) => a.exists).length;
-  const missing = all.length - ready;
+  const linked = projectLinks.filter((entry) => entry.linked);
+  const attention = linked.filter((entry) => entry.block?.state && entry.block.state !== "current");
 
   summary.innerHTML = `
     <div class="agents-sum-card">
@@ -1952,9 +1957,13 @@ function renderAgents() {
       <span class="agents-sum-value">${projects.filter((a) => a.exists).length}/${projects.length}</span>
       <span class="agents-sum-label">Project</span>
     </div>
-    <div class="agents-sum-card ${missing > 0 ? "warn" : ""}">
-      <span class="agents-sum-value">${missing}</span>
-      <span class="agents-sum-label">Missing</span>
+    <div class="agents-sum-card">
+      <span class="agents-sum-value">${linked.length}</span>
+      <span class="agents-sum-label">Memory linked</span>
+    </div>
+    <div class="agents-sum-card ${attention.length > 0 ? "warn" : ""}">
+      <span class="agents-sum-value">${attention.length}</span>
+      <span class="agents-sum-label">Needs attention</span>
     </div>`;
 
   const filter = ($("#agents-filter")?.value ?? "").trim().toLowerCase();
@@ -1968,7 +1977,11 @@ function renderAgents() {
     return;
   }
 
-  host.innerHTML = items.map((a) => `
+  const linkByPath = new Map(projectLinks.map((entry) => [entry.path.toLowerCase(), entry]));
+  host.innerHTML = items.map((a) => {
+    const link = a.scope === "project" ? linkByPath.get(a.owner.toLowerCase()) : null;
+    const memory = a.scope === "project" && a.managed ? memoryLinkBadge(link) : "";
+    return `
     <div class="agents-row ${a.exists ? "" : "is-missing"}">
       <div class="agents-icon">${icon(a.scope === "global" ? "shield" : "folder", 17)}</div>
       <div class="agents-copy">
@@ -1976,18 +1989,21 @@ function renderAgents() {
           <span class="agents-name">${esc(a.label)}</span>
           <span class="agents-scope ${esc(a.scope)}">${a.scope === "global" ? "Global" : "Project"}</span>
           ${a.managed ? `<span class="agents-scope managed">managed</span>` : ""}
+          ${memory}
         </div>
         <div class="agents-path" title="${esc(a.path)}">${esc(truncateMiddle(a.path, 110))}</div>
         <div class="agents-meta">${a.exists ? `${agentsSizeLabel(a.size)} · ${timeAgo(a.modified)}` : ""}</div>
       </div>
       <span class="agents-status ${a.exists ? "exists" : "missing"}">${a.exists ? "ready" : "missing"}</span>
       <div class="agents-actions">
+        ${a.scope === "project" && a.managed ? `<button class="btn btn-ghost btn-sm" data-agents-link="${esc(a.owner)}">${link?.linked ? "Memory" : "Link memory"}</button>` : ""}
         <button class="btn btn-ghost btn-sm" data-agents-edit="${esc(a.path)}" data-agents-scope="${esc(a.scope)}" data-agents-exists="${a.exists}">${a.exists ? "Edit" : "Create"}</button>
         <button class="mini-btn" data-agents-reveal="${esc(a.exists ? a.path : a.owner)}" title="${a.exists ? "Open file" : "Open folder"}">${icon("external", 13)}</button>
         ${a.exists ? `<button class="mini-btn danger" data-agents-delete="${esc(a.path)}" title="Delete">${icon("trash", 13)}</button>` : ""}
-        ${a.scope === "project" && a.managed ? `<button class="mini-btn" data-agents-forget="${esc(a.owner)}" title="Unmanage">${icon("x", 13)}</button>` : ""}
+        ${a.scope === "project" && a.managed && !link?.linked ? `<button class="mini-btn" data-agents-forget="${esc(a.owner)}" title="Unmanage">${icon("x", 13)}</button>` : ""}
       </div>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 
   $$("[data-agents-edit]", host).forEach((btn) =>
     btn.addEventListener("click", () =>
@@ -1999,6 +2015,31 @@ function renderAgents() {
     btn.addEventListener("click", () => deleteAgentsFile(btn.dataset.agentsDelete)));
   $$("[data-agents-forget]", host).forEach((btn) =>
     btn.addEventListener("click", () => forgetAgentsProject(btn.dataset.agentsForget)));
+  $$("[data-agents-link]", host).forEach((btn) =>
+    btn.addEventListener("click", () => openProjectLink(btn.dataset.agentsLink)));
+}
+
+const MEMORY_BLOCK_LABELS = {
+  current: "memory linked",
+  missing: "block missing",
+  stale: "block update",
+  newer: "block newer",
+  modified: "block modified",
+  "key-mismatch": "key mismatch",
+  malformed: "block malformed",
+  unreadable: "block unreadable",
+  "folder-missing": "folder missing",
+  orphaned: "block orphaned",
+};
+
+function memoryLinkBadge(link) {
+  if (!link?.linked) {
+    return `<span class="agents-memory-badge unlinked" title="This project is not linked to agentmemory">memory: not linked</span>`;
+  }
+  const state = link.block?.state ?? "missing";
+  const cls = state === "current" ? "linked" : "attention";
+  const title = link.block?.message || `Agentmemory is linked with key ${link.key}.`;
+  return `<span class="agents-memory-badge ${cls}" title="${esc(title)}">${esc(MEMORY_BLOCK_LABELS[state] ?? state)}</span>`;
 }
 
 function openAgentsEditor(path, scope, exists, onSaved) {
@@ -2076,6 +2117,173 @@ async function forgetAgentsProject(path) {
   } catch (err) {
     toast(String(err?.message ?? err), "error");
   }
+}
+
+/* ── project → agentmemory links ───────────────────────────────── */
+
+function projectLinkStatusHTML(preview, linked) {
+  const state = preview.block?.state ?? "missing";
+  const noBlockYet = !linked && state === "missing";
+  const cls = noBlockYet ? "unlinked" : state === "current" ? "linked" : "attention";
+  const label = noBlockYet ? "no managed block yet" : MEMORY_BLOCK_LABELS[state] ?? state;
+  const bits = [`<span class="agents-memory-badge ${cls}">${esc(label)}</span>`];
+  if (preview.block?.version) bits.push(`<span class="setting-hint">block v${preview.block.version}</span>`);
+  if (preview.block?.message && !noBlockYet) bits.push(`<span class="setting-hint">${esc(preview.block.message)}</span>`);
+  if (preview.needs_force) {
+    bits.push(`<span class="vc-error">${icon("alert", 14)}<span>Applying replaces edits made inside the managed block.</span></span>`);
+  }
+  return bits.join("");
+}
+
+function projectLinkDiffHTML(preview) {
+  const before = preview.current_block ?? "";
+  const after = preview.proposed_block ?? "";
+  const rows = before
+    ? simpleLineDiff(before, after)
+    : after.split("\n").map((text) => ({ type: "add", text }));
+  const added = rows.filter((row) => row.type === "add").length;
+  const removed = rows.filter((row) => row.type === "del").length;
+  const target = preview.creates_file ? "a new AGENTS.md" : "AGENTS.md";
+  const meta = preview.would_change
+    ? `<span class="diff-pill diff-pill-add">+${added} added</span><span class="diff-pill diff-pill-del">−${removed} removed</span>`
+    : `<span class="diff-pill">no changes</span>`;
+  const body = preview.would_change
+    ? `<div class="diff-view">${rows.map((row) => `
+        <div class="diff-line ${row.type}"><span class="diff-sign">${row.type === "add" ? "+" : row.type === "del" ? "−" : " "}</span><span class="diff-text">${esc(row.text) || " "}</span></div>`).join("")}</div>`
+    : "";
+  return `<div class="diff-meta">${meta}<span class="setting-hint">Preview against ${target}. Text outside the managed block is copied through unchanged.</span></div>${body}`;
+}
+
+async function openProjectLink(path) {
+  let preview;
+  try {
+    preview = await api.previewProjectLink(path);
+  } catch (err) {
+    toast(String(err?.message ?? err), "error");
+    return;
+  }
+  const link = (state.projectLinks ?? []).find((entry) => entry.path.toLowerCase() === path.toLowerCase());
+  const linked = Boolean(link?.linked);
+  let latest = preview;
+  let timer = 0;
+
+  openModal({
+    title: linked ? "Agentmemory link" : "Link agentmemory",
+    wide: true,
+    bodyHTML: `
+      <div class="agents-editor-path">${esc(path)}</div>
+      <div class="field">
+        <label for="project-link-key">Project key</label>
+        <input id="project-link-key" type="text" value="${esc(preview.key)}" spellcheck="false" autocomplete="off" />
+        <span class="setting-hint" id="project-link-key-note"></span>
+      </div>
+      <div class="project-link-status" id="project-link-status">${projectLinkStatusHTML(preview, linked)}</div>
+      <div id="project-link-diff">${projectLinkDiffHTML(preview)}</div>`,
+    actions: [
+      { label: "Cancel", kind: "ghost" },
+      ...(linked ? [{
+        label: "Open memory", kind: "ghost",
+        onClick: async () => {
+          const key = await api.projectMemoryKey(path);
+          goto("memory");
+          await focusProjectScope(key);
+        },
+      }] : []),
+      ...(linked ? [{
+        label: "Remove block", kind: "ghost",
+        onClick: async () => {
+          const ok = await confirmDialog({
+            title: "Remove the managed block?",
+            messageHTML: "Only the agentmemory block is removed from AGENTS.md. Memory records and the project link stay. A backup is kept.",
+            confirmLabel: "Remove block",
+          });
+          if (!ok) return;
+          const result = await api.removeProjectBlock(path);
+          await refreshAgents();
+          refreshScopeOptions();
+          toast(result.changed
+            ? `Managed block removed${result.backup ? ` · backup ${result.backup}` : ""}`
+            : "There was no managed block to remove", "ok");
+        },
+      }] : []),
+      ...(linked ? [{
+        label: "Unlink", kind: "danger",
+        onClick: async () => {
+          const ok = await confirmDialog({
+            title: "Unlink agentmemory?",
+            messageHTML: `The link and the managed block are removed from <strong>${esc(basename(path))}</strong>. Stored memories are <strong>not</strong> deleted.`,
+            confirmLabel: "Unlink",
+            danger: true,
+          });
+          if (!ok) return;
+          const result = await api.unlinkProject(path);
+          await refreshAgents();
+          refreshScopeOptions();
+          if (result.warning) toast(`Unlinked, but the block was not removed: ${result.warning}`, "error");
+          else toast("Project unlinked from agentmemory", "ok");
+        },
+      }] : []),
+      {
+        label: linked ? "Update block" : "Link project", kind: "primary",
+        onClick: async () => {
+          const input = $("#project-link-key");
+          const value = input ? input.value.trim() : "";
+          const keyOverride = value || latest.derived_key;
+          const run = (force) => api.applyProjectLink(path, keyOverride, force);
+          let result;
+          try {
+            result = await run(false);
+          } catch (err) {
+            const message = String(err?.message ?? err);
+            if (!/confirm replacing/i.test(message)) throw err;
+            const ok = await confirmDialog({
+              title: "Replace the edited block?",
+              messageHTML: `${esc(message)} A backup is kept.`,
+              confirmLabel: "Replace block",
+              danger: true,
+            });
+            if (!ok) return;
+            result = await run(true);
+          }
+          await refreshAgents();
+          refreshScopeOptions();
+          toast(result.changed
+            ? `${linked ? "Managed block updated" : `Linked ${basename(path)}`}${result.backup ? ` · backup ${result.backup}` : ""}`
+            : "The managed block is already up to date", "ok");
+        },
+      },
+    ],
+  });
+
+  const updateNote = () => {
+    const element = $("#project-link-key-note");
+    if (element) {
+      element.textContent = latest.key_source === "override"
+        ? "Custom key. Every agentmemory call for this project must use it."
+        : "Derived from the project path and normalized the same way agentmemory does.";
+    }
+  };
+  updateNote();
+  $("#project-link-key")?.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const input = $("#project-link-key");
+      if (!input) return;
+      const value = input.value.trim();
+      const override = value || latest.derived_key;
+      try {
+        latest = await api.previewProjectLink(path, override);
+        const status = $("#project-link-status");
+        const diff = $("#project-link-diff");
+        if (status) status.innerHTML = projectLinkStatusHTML(latest, linked);
+        if (diff) diff.innerHTML = projectLinkDiffHTML(latest);
+        updateNote();
+      } catch (err) {
+        const status = $("#project-link-status");
+        if (status) status.innerHTML = `<span class="vc-error">${icon("alert", 14)}<span>${esc(String(err?.message ?? err))}</span></span>`;
+      }
+    }, 300);
+  });
 }
 
 /* ═══════════════ per-installation launch arguments ═══════════════ */

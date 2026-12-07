@@ -130,7 +130,7 @@ fn backup_to(path: &Path, dir: &Path) -> Result<Option<PathBuf>, String> {
     Ok(Some(dst))
 }
 
-fn save_to(path: &Path, text: &str, backup_dir: &Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn save_to(path: &Path, text: &str, backup_dir: &Path) -> Result<Option<PathBuf>, String> {
     if text.len() > 2 * 1024 * 1024 {
         return Err("AGENTS.md is too large to save (> 2 MB)".into());
     }

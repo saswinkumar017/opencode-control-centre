@@ -44,6 +44,16 @@ pub struct Recent {
     pub at: u64,
 }
 
+/// One explicit project-to-agentmemory binding. The key is the owner key sent
+/// to agentmemory; the path remains the project's identity in the registry.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ProjectLink {
+    pub key: String,
+    pub linked_at: u64,
+    #[serde(default)]
+    pub block_version: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Settings {
     #[serde(default = "d_theme")]
@@ -116,6 +126,20 @@ pub struct StoreData {
     /// are not pinned or recent.
     #[serde(default)]
     pub agents_projects: Vec<String>,
+    /// Explicit agentmemory links, keyed by the case-insensitive identity of a
+    /// path in `agents_projects`. A link never exists without its project.
+    #[serde(default)]
+    pub project_links: HashMap<String, ProjectLink>,
+}
+
+/// Stable map key for a project path. Windows paths are case-insensitive and
+/// accept either separator; links must follow the same identity.
+pub fn project_identity(path: &str) -> String {
+    let mut value = path.trim().replace('/', "\\");
+    while value.len() > 3 && value.ends_with('\\') {
+        value.pop();
+    }
+    value.to_ascii_lowercase()
 }
 
 impl StoreData {
@@ -214,6 +238,7 @@ mod tests {
         let store = StoreData::default();
         assert!(store.launch_args.is_empty());
         assert!(store.agents_projects.is_empty());
+        assert!(store.project_links.is_empty());
         assert!(store.pins.is_empty());
         assert!(store.aliases.is_empty());
     }
@@ -224,5 +249,45 @@ mod tests {
         assert_eq!(store.settings.theme, "dark");
         assert!(store.launch_args.is_empty());
         assert!(store.agents_projects.is_empty());
+        assert!(store.project_links.is_empty());
+    }
+
+    #[test]
+    fn existing_agents_project_list_still_deserializes() {
+        let store: StoreData = serde_json::from_str(r#"{"agents_projects":["C:\\Projects\\demo"]}"#).unwrap();
+        assert_eq!(store.agents_projects, vec![r"C:\Projects\demo"]);
+        assert!(store.project_links.is_empty());
+    }
+
+    #[test]
+    fn project_identity_ignores_case_and_separators() {
+        assert_eq!(
+            project_identity(r"C:\Projects\Demo\"),
+            project_identity("c:/projects/demo")
+        );
+        assert_eq!(project_identity(r"C:\"), r"c:\");
+    }
+
+    #[test]
+    fn project_link_round_trips() {
+        let mut store = StoreData::default();
+        store.project_links.insert(
+            project_identity(r"C:\Projects\Demo"),
+            ProjectLink {
+                key: "c:/projects/demo".into(),
+                linked_at: 42,
+                block_version: 1,
+            },
+        );
+        let raw = serde_json::to_string(&store).unwrap();
+        let back: StoreData = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.project_links.len(), 1);
+        assert_eq!(
+            back.project_links
+                .get(&project_identity(r"c:\projects\demo"))
+                .unwrap()
+                .key,
+            "c:/projects/demo"
+        );
     }
 }

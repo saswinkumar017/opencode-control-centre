@@ -8,12 +8,13 @@ mod indexf;
 mod launch;
 mod memory;
 mod models;
+mod project_link;
 mod store;
 mod workspace;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use store::{now_secs, AppState, Pin, Recent, Settings};
+use store::{now_secs, project_identity, AppState, Pin, ProjectLink, Recent, Settings};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
@@ -48,6 +49,52 @@ fn effective_roots(settings: &Settings) -> Vec<String> {
     } else {
         settings.scan_roots.clone()
     }
+}
+
+/// Validate a project folder against the same roots as the Projects page and
+/// return its clean canonical path. Relative paths and traversal are refused
+/// before canonicalisation.
+fn validated_project(state: &State<'_, AppState>, path: &str) -> Result<String, String> {
+    let folder = std::path::Path::new(path);
+    if !folder.is_absolute() {
+        return Err("Project path must be absolute".into());
+    }
+    if folder
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Path traversal is not allowed".into());
+    }
+    let roots = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        effective_roots(&s.settings)
+    };
+    workspace::validated_folder(path, &roots)
+}
+
+/// A link may only be created or changed for a project already managed on the
+/// AGENTS.md page. This keeps the registry and the file list from drifting.
+fn managed_project(state: &State<'_, AppState>, path: &str) -> Result<String, String> {
+    let dir = validated_project(state, path)?;
+    let identity = project_identity(&dir);
+    let managed = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        s.agents_projects.iter().any(|p| project_identity(p) == identity)
+    };
+    if !managed {
+        return Err("Add this project to the AGENTS.md list before linking it.".into());
+    }
+    Ok(dir)
+}
+
+fn other_link_keys(store: &store::StoreData, current: &str) -> Vec<(String, String)> {
+    let current = project_identity(current);
+    store
+        .project_links
+        .iter()
+        .filter(|(identity, _)| identity.as_str() != current)
+        .map(|(identity, link)| (identity.clone(), link.key.clone()))
+        .collect()
 }
 
 fn find_version(state: &State<'_, AppState>, id: &str) -> Result<detect::VersionInfo, String> {
@@ -668,13 +715,14 @@ fn delete_agents(path: String) -> Result<(), String> {
 
 #[tauri::command]
 fn add_agents_project(state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
-    if !std::path::Path::new(&path).is_dir() {
-        return Err("Folder does not exist".into());
-    }
+    let dir = validated_project(&state, &path)?;
+    let identity = project_identity(&dir);
     let projects = {
         let mut s = state.store.lock().map_err(|e| e.to_string())?;
-        if !s.agents_projects.iter().any(|p| p.eq_ignore_ascii_case(&path)) {
-            s.agents_projects.push(path);
+        if let Some(existing) = s.agents_projects.iter_mut().find(|p| project_identity(p) == identity) {
+            *existing = dir;
+        } else {
+            s.agents_projects.push(dir);
         }
         s.agents_projects.clone()
     };
@@ -684,13 +732,153 @@ fn add_agents_project(state: State<'_, AppState>, path: String) -> Result<Vec<St
 
 #[tauri::command]
 fn remove_agents_project(state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
+    let identity = project_identity(&path);
     let projects = {
         let mut s = state.store.lock().map_err(|e| e.to_string())?;
-        s.agents_projects.retain(|p| !p.eq_ignore_ascii_case(&path));
+        if s.project_links.contains_key(&identity) {
+            return Err("Unlink this project from agentmemory before removing it from AGENTS.md management.".into());
+        }
+        s.agents_projects.retain(|p| project_identity(p) != identity);
+        s.project_links.remove(&identity);
         s.agents_projects.clone()
     };
     state.save_store()?;
     Ok(projects)
+}
+
+#[tauri::command]
+fn list_project_links(state: State<'_, AppState>) -> Result<Vec<project_link::ProjectLinkView>, String> {
+    let (projects, links) = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        (s.agents_projects.clone(), s.project_links.clone())
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for path in projects {
+        let identity = project_identity(&path);
+        if !seen.insert(identity.clone()) {
+            continue;
+        }
+        out.push(project_link::view(&path, links.get(&identity)));
+    }
+    out.sort_by(|a, b| {
+        a.label
+            .to_ascii_lowercase()
+            .cmp(&b.label.to_ascii_lowercase())
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    Ok(out)
+}
+
+#[tauri::command]
+fn preview_project_link(
+    state: State<'_, AppState>,
+    path: String,
+    key_override: Option<String>,
+) -> Result<project_link::ProjectLinkPreview, String> {
+    let dir = managed_project(&state, &path)?;
+    let (link, others) = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        (
+            s.project_links.get(&project_identity(&dir)).cloned(),
+            other_link_keys(&s, &dir),
+        )
+    };
+    project_link::preview(&dir, key_override.as_deref(), link.as_ref(), &others)
+}
+
+#[tauri::command]
+fn apply_project_link(
+    state: State<'_, AppState>,
+    path: String,
+    key_override: Option<String>,
+    force: Option<bool>,
+) -> Result<project_link::ProjectLinkMutation, String> {
+    let dir = managed_project(&state, &path)?;
+    let identity = project_identity(&dir);
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    let existing = s.project_links.get(&identity).cloned();
+    let others = other_link_keys(&s, &dir);
+    let outcome = project_link::apply(
+        &dir,
+        key_override.as_deref(),
+        existing.as_ref(),
+        &others,
+        force.unwrap_or(false),
+    )?;
+    let linked_at = existing
+        .as_ref()
+        .filter(|link| link.key == outcome.key)
+        .map(|link| link.linked_at)
+        .unwrap_or_else(now_secs);
+    s.project_links.insert(
+        identity.clone(),
+        ProjectLink {
+            key: outcome.key,
+            linked_at,
+            block_version: project_link::BLOCK_VERSION,
+        },
+    );
+    if let Some(entry) = s.agents_projects.iter_mut().find(|p| project_identity(p) == identity) {
+        *entry = dir.clone();
+    }
+    let view = project_link::view(&dir, s.project_links.get(&identity));
+    s.save(&state.store_path)?;
+    Ok(project_link::ProjectLinkMutation {
+        changed: outcome.changed,
+        backup: outcome.backup,
+        warning: None,
+        view,
+    })
+}
+
+#[tauri::command]
+fn remove_project_block(state: State<'_, AppState>, path: String) -> Result<project_link::ProjectLinkMutation, String> {
+    let dir = managed_project(&state, &path)?;
+    let outcome = project_link::remove_managed_block(&dir)?;
+    let link = {
+        let s = state.store.lock().map_err(|e| e.to_string())?;
+        s.project_links.get(&project_identity(&dir)).cloned()
+    };
+    Ok(project_link::ProjectLinkMutation {
+        changed: outcome.changed,
+        backup: outcome.backup,
+        warning: None,
+        view: project_link::view(&dir, link.as_ref()),
+    })
+}
+
+#[tauri::command]
+fn unlink_project(state: State<'_, AppState>, path: String) -> Result<project_link::ProjectLinkMutation, String> {
+    let dir = managed_project(&state, &path)?;
+    let identity = project_identity(&dir);
+    let mut s = state.store.lock().map_err(|e| e.to_string())?;
+    if !s.project_links.contains_key(&identity) {
+        return Err("This project is not linked to agentmemory.".into());
+    }
+    let (changed, backup, warning) = match project_link::remove_managed_block(&dir) {
+        Ok(outcome) => (outcome.changed, outcome.backup, None),
+        Err(error) => (false, None, Some(error)),
+    };
+    s.project_links.remove(&identity);
+    let view = project_link::view(&dir, None);
+    s.save(&state.store_path)?;
+    Ok(project_link::ProjectLinkMutation {
+        changed,
+        backup,
+        warning,
+        view,
+    })
+}
+
+#[tauri::command]
+fn project_memory_key(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let dir = managed_project(&state, &path)?;
+    let s = state.store.lock().map_err(|e| e.to_string())?;
+    s.project_links
+        .get(&project_identity(&dir))
+        .map(|link| link.key.clone())
+        .ok_or_else(|| "This project is not linked to agentmemory.".to_string())
 }
 
 #[tauri::command]
@@ -984,6 +1172,12 @@ fn main() {
             delete_agents,
             add_agents_project,
             remove_agents_project,
+            list_project_links,
+            preview_project_link,
+            apply_project_link,
+            remove_project_block,
+            unlink_project,
+            project_memory_key,
             open_agents_backups_dir,
             launch_opencode,
             launch_terminal,
