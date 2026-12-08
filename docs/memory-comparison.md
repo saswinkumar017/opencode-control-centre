@@ -1,49 +1,33 @@
 # Memory surfaces compared
 
-Three Memory surfaces, read from source:
+Source-reading only: the installed agentmemory viewer (single-file `dist/viewer/index.html`, ~530 KB), the Memory page at `92175d7` (`src/js/memory.js`, `src/index.html` `#page-memory`, `src/styles.css`), and the working tree. No app was launched and no live service was queried for this note.
 
-- **Default viewer** - the single-file viewer shipped with agentmemory
-  (`dist/viewer/index.html`): a light, editorial UI with its own palette,
-  glossary and a "How to read this viewer" section.
-- **Old Memory page** - the Control Centre Memory page before this
-  enhancement (`git show 92175d7:src/js/memory.js`, its `#page-memory` markup
-  and CSS).
-- **New Memory page** - the working tree after the four slices in this
-  mission.
-
-| Criterion | Default viewer | Old Memory page | New Memory page |
+| Criterion | Default agentmemory viewer | Old Memory page (92175d7) | New Memory page (working tree) |
 |---|---|---|---|
-| Navigation / IA | 6 flat tabs (Memories, Lessons, Sessions, Graph, Activity, Health) plus glossary; one coherent shell | 6 tabs + a page-level scope select; Overview is a count wall with four duplicated mini-lists | 6 tabs, same jobs, but Overview is attention-first and links into the other tabs; no duplicated lists |
-| Scoping | Not a first-class model; reads whatever the service returns | `all / project / legacy / global` select with a one-line note; long keys truncate and the mode is not shown elsewhere | Same four modes, plus a mode chip, full owner readout outside the select, and persisted scope |
-| Classification / provenance | Owner shown per record where the viewer decides to; global/legacy not distinguished as separate datasets | Owner only in some detail panes; aggregate rows mixed owners invisibly | Owner chip on every aggregate row (`shared`, `unattributed`, or the key); detail keeps project/origin/session/observations; source-observation chips resolve when loaded and explain when not |
-| Search | Viewer-local search over the loaded page | Full-page takeover: hides the active tab, grouped by kind, no keyboard result navigation | Results sit above the still-visible tab; grouped by kind; scoped header; ↓/↑/Home/End across groups; Esc returns to the field; Enter opens the record |
-| Readability / density | Editorial, very large headings, glossary clutter; light-only palette | Dense but small meta text; `--faint` at 10.5 px; 98 px list rows | Same density, but stacks collapse near-duplicate lessons; attention card leads with real signals; contrast failures are documented rather than assumed |
-| Keyboard / accessibility | Basic tab order in the viewer | Tabs support arrows; rows are plain buttons; focus lost after every list re-render; search results unreachable by arrow keys | Roving tabindex on rows, arrow navigation restored after re-render, `aria-live` status region, Escape/Enter semantics, reduced-motion rule already global |
-| Failure handling | Viewer shows its own connection errors | Typed error copy (offline, timeout, no secret, unauthorized, disabled), last-good snapshot banner, per-view warnings | Unchanged and preserved; failure matrix documented per state |
-| Empty / sparse states | Generic empty screens | Per-view empty copy that names the scope | Same, with the store-wide vs scoped distinction made explicit |
-| Safety | No secret handling (runs inside the service's own process) | Secret stays in Rust; all agentmemory text escaped; loopback only; confirmations before writes | Unchanged |
+| Navigation / IA | 12 sections in 5 groups: Overview; Memory (Memories, Lessons, Crystals, Graph); Work (Sessions, Actions, Replay); Insight (Activity, Profile); System (Health, Audit). Grouped rail with live count badges, streaming updates, and a `?` help overlay holding the glossary and shortcut list. No command palette exists in the source. IA mirrors the data inventory, so zero-count domains still get destinations. | 6 intent tabs: Overview, Memories, Lessons, Sessions, Links, Activity. Health, flags and ports fold into Overview. Scope and one global search field sit above the tablist. Searching hides every tab panel (full-page takeover). Overview is a count wall plus four per-tab mini-lists, problems and flags. | Same 6 tabs, reordered Overview: Needs attention, store counts, Recently changed (one merged list), Features. Search results now render above the still-visible tab panel. Master-detail collapses to one pane at 1120 px with a Back to list button and a sticky detail header. Cross-links leave a one-level "Back to ..." trail, and near-duplicate lessons stack. |
+| Scoping (project / global / legacy / all) | No scope mode. Project is a per-list filter in Memories, Sessions and Lessons, plus a Profile project selector; the viewer otherwise reads the whole store admin-wide. Legacy and Global are not exposed as distinct datasets. Its token lives in browser `sessionStorage`. | One persistent Scope select: All records (admin), project facets, Custom project key, Unattributed (legacy), Global. Each mode has an explanatory note; the choice persists in `localStorage`. Tab counts are scoped while health and totals stay store-wide. The sidebar badge used to switch to the scoped count. | Same scope model and persistence, made visible: a mode badge (Admin read, Legacy, Shared, Project), a full owner readout beside the truncated select, explicit legacy/global totals fetched for the selector, "View" jumps from attention rows, and a note when counts are store-wide. The sidebar badge now always stays store-wide, and the search header names the scope. |
+| Classification and provenance | Memory rows carry a clickable project chip and lesson rows a static one; Memories also filter by agent and type. Detail shows provenance (sessions, observations), versions with a diff, supersedes, origin, and graph relations. Sessions list their project. No legacy/global label. | Scope modes are distinct, but aggregate rows do not say which owner a record belongs to (session rows do show project). Detail shows a project chip, origin, session/supersedes/related links, and source observation IDs as inert chips. Search results show no owner. | An owner chip on every aggregate row and search result: "shared" for global, "unattributed" for legacy, otherwise the project (capped at 230 px with a title). Applied to memories, lessons, stacks, sessions and both search result types. Source observations open a modal when loaded and explain when not; cross-linked records return to where you came from. |
+| Search | Per-view server-side search, not one system: memory search is hybrid meaning plus keyword with project/agent/type filters, sessions search prompt/project/id/agent, lessons have their own search, graph has node search. `/` focuses the current view's field. No cross-domain grouping. | One explicit (Enter) search across memories, lessons and observations, grouped by source, scoped to the current scope, with per-source errors and partial results. It hides the tab context, has no keyboard result navigation, and does not state the scope in the result header. | Same unified scoped search, but the tab context stays visible. Adds the scope to the result header, an "↑↓ move, Enter open, Esc clear" hint, arrow/Home/End/Escape traversal across groups, and an aria-live announcement of result or failure counts. A detail opened from search that is not on the page gets a pinned note. |
+| Readability / density | Very dense: tables, monospace, 9 px uppercase micro-labels in many places, glossary `?` bubbles. Light editorial base with a dark variant and a system-preference toggle. Excellent for browsing inventory, heavy for reading or correcting one record. | Host design system: cards, list/detail split, readable body sizes, chip metadata (9.5 px row chips). Two independently scrolling panes even at narrow widths. | Host tokens retained, with better structure: sticky detail head, dashed stack rows and indented members, owner chips, single-pane narrow layout. Still uses a 9 px scope badge and 9.5 px row chips, so the smallest text remains small. |
+| Keyboard / accessibility | Skip link, tablist arrow/Home/End, `g`+letter, 1-9, `/`, `?`, Escape to close overlays, modal focus trap, graph-canvas keys, replay Space/arrows, `aria-live` connection status, `aria-selected` tabs, focus-visible outlines. Small text and a large glossary are the main costs. | Tablist arrow/Home/End, `/`, 1-6, row ArrowUp/Down, Escape clears search. Rows are buttons but all are tabbable, and focus is lost when a list re-renders. | Adds roving tabindex (selected row 0, others -1), focus restoration after a re-render that had row focus, search result navigation, aria-live announcements for scope, search and stack changes, `role="region"` on results, `aria-expanded` stack rows, and radiogroup toggles. Keeps tab arrows, 1-6, `/` and row arrows. |
+| Failure handling | Offline banner driven by stream state; 401 opens a token prompt; skeletons while loading; per-view inline failures with retry only in places (e.g. graph). Discovery observed a transient 502 for one request, so failures can be partial and non-fatal. | Typed error envelope with guidance for offline, timeout, no secret, unauthorized, disabled and bad response. Snapshot errors keep the last good view in a banner with retry; each view shows an inline warning and retry; search reports per-source failures and retries when all fail. Never shows the secret. | Unchanged typed-error core, plus a search announcement when sources are unavailable and scope-aware count labels. Snapshot banner, per-view retry and partial search groups remain. |
+| Empty / sparse states | The strongest of the three: emptyState gives what it is, why it is empty, and how to fill it with copyable curl commands; a feature-off panel explains disabled flags; zero-count sections are still navigable. | Compact empty card (title, body, optional action) per view, an overview empty callout, detail-pane prompts, and a feature flag list. Honest but not instructional. | Same compact empty cards, but attention rows now surface legacy/global counts and capture backlog, and one merged recent list replaces four empty mini-lists. Still no command examples. |
+| Safety (secret handling, escaping) | `esc()` on target strings; the API token is entered into and kept by the browser (`sessionStorage`), a separate trust boundary. Forget, bulk forget, delete lesson and end session are behind confirmation modals; JSON export exists. | The secret never reaches the frontend; all HTTP goes through the Rust proxy on loopback. Every agentmemory string is escaped, no raw content reaches `innerHTML`, deletes require a backend `confirm` plus a consequence-explaining dialog, and flag `enableHow`/`docsHref` are text, not links. CSP unchanged. | Same trust boundary. New dynamic values are escaped or set via `textContent` (owner chip, mode badge, announcements); no new external links or HTML injection points. Destructive flows unchanged. |
 
 ## What the new page still lacks
 
-- A true cross-project sharing/borrowing flow. The backend supports a global
-  write or a copy, not a reference; the UI now states that instead of faking it.
-- Visual theme verification. Contrast is measured from the tokens, but the
-  light theme and the six accents have not been inspected by a sighted check.
-- Live offline/unauthorized states in the Memory UI; they remain
-  source-verified only.
-- Editing a memory in place (the backend has no update endpoint).
-- A resolved link for every provenance ID: source observations that are not
-  loaded say so, but they cannot be opened from the memory alone.
+- Edit or supersede: the API has no edit endpoint, so correction is still "add a corrected memory".
+- Sharing or borrowing: no copy-on-borrow, bookmark or reference flow; switching scope is the only reuse path, and the backend gaps are untouched.
+- Bulk work: no multi-select, bulk forget, or JSON export like the viewer.
+- Search depth: 10 results per source, no load-more, no saved or recent searches.
+- Persistence: only scope survives reload; tab, filters, page, selection and search do not.
+- Deep links: no URL state for a record, tab or search.
+- Lesson stacks: a heuristic on the normalized first 80 characters, so reworded near-duplicates do not stack, and a stack cannot be merged or deleted as a unit.
+- Empty states: plain title/body/action, without the viewer's what/why/how and copyable commands.
+- Large stores: no virtualization; page size is the only scale control.
+- Filters: Memories has no type, agent or project filter row (project is the scope, type and agent are absent).
+- Coverage: no Profile, Crystals or Actions equivalents, and the graph stays text-only (deliberate).
 
 ## Verdict
 
-- **Default viewer:** best as a standalone browsing/replay tool with a unified
-  graph and health screen; weakest at scoping, provenance classification and
-  integration with the host app.
-- **Old Memory page:** honest and safe, with real per-view states, but it made
-  the user decode the scope, mixed owners in aggregate lists, and turned the
-  page into a wall of lessons and counts.
-- **New Memory page:** clearly better for orientation (attention first), scope
-  clarity, classification, lesson noise and keyboard search; still behind the
-  viewer on graph exploration and session replay, both of which need backend
-  actions the Control Centre does not expose.
+The default viewer does breadth best: it shows the whole agentmemory inventory in one live, keyboard-navigable place, with a glossary that explains every term and empty states that teach you how to fill them; it is a browsing and diagnosis surface, not a workspace for safely correcting a store. The old Memory page does honesty and focus best: six intent views, an explicit scope model with real legacy/global distinctions, a single grouped search, typed failure states, and a native shell that never touches the secret; its weaknesses are context loss during search, invisible ownership in aggregate lists, and two-pane narrow layouts. The new Memory page is the best of the three at orientation and safe navigation: it keeps tab context during search, names the active scope and each record's owner, leads Overview with what needs attention, makes lessons stackable, restores keyboard focus, and collapses to list-then-detail on narrow screens; it still stops short of editing, sharing, bulk operations, deep links, and richer empty states.
