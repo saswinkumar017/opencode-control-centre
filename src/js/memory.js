@@ -26,18 +26,18 @@ const m = {
   recent: { memories: null, lessons: null, sessions: null, graph: null, errors: {}, loading: false },
   memories: {
     items: [], total: 0, offset: 0, limit: 25, q: "", latest: false,
-    selected: null, detail: null, nextCursor: null,
+    selected: null, detail: null, detailOpen: false, nextCursor: null,
   },
   lessons: {
     items: [], selected: null, q: "", sort: "newest", page: 1, limit: 25,
-    group: true, expanded: new Set(),
+    group: true, expanded: new Set(), detailOpen: false,
   },
   sessions: {
     items: [], selected: null, q: "", page: 1, limit: 25, nextCursor: null,
-    observations: [], obsFor: null, obsLoading: false, obsError: null,
+    observations: [], obsFor: null, obsLoading: false, obsError: null, detailOpen: false,
   },
   links: {
-    nodes: [], edges: [], degrees: {}, total: 0, selected: null, q: "",
+    nodes: [], edges: [], degrees: {}, total: 0, selected: null, q: "", detailOpen: false,
   },
   activity: {
     items: [], q: "", page: 1, limit: 50, legacyFrozen: false,
@@ -46,6 +46,7 @@ const m = {
     active: false, loading: false, query: "",
     memories: [], lessons: [], observations: [], errors: {},
   },
+  returnTo: null,
 };
 
 /* ---------- result envelope and formatting ---------- */
@@ -144,6 +145,50 @@ function ownerChip(record) {
   if (owner === "__global__") return chip("shared", "chip-global");
   if (owner === "__legacy__") return chip("unattributed", "chip-legacy");
   return `<span class="chip chip-owner" title="${esc(owner)}">${esc(snippet(owner, 34))}</span>`;
+}
+
+const VIEW_LABELS = { memories: "memory", lessons: "lesson", sessions: "session", links: "node" };
+
+// One-level trail for cross-links opened from a detail pane. Back restores the
+// tab and record the user came from instead of dead-ending in the new tab.
+function rememberReturn() {
+  if (!m.view || !VIEW_LABELS[m.view]) return;
+  const id = {
+    memories: m.memories.selected,
+    lessons: m.lessons.selected,
+    sessions: m.sessions.selected,
+    links: m.links.selected,
+  }[m.view];
+  if (!id) return;
+  m.returnTo = { view: m.view, id, label: `${VIEW_LABELS[m.view]} ${snippet(id, 16)}` };
+}
+
+function returnChip() {
+  if (!m.returnTo) return "";
+  return `<button class="chip memory-chip-button" data-memory-return>${icon("chevron", 11)} Back to ${esc(m.returnTo.label)}</button>`;
+}
+
+function backButton(kind) {
+  return `<button class="btn btn-ghost btn-sm memory-back" data-memory-back="${kind}">${icon("chevron", 14)} Back to list</button>`;
+}
+
+// Screen-reader announcements for work that changes the page without moving
+// focus (search completion, scope changes).
+function announce(message) {
+  const host = $("#memory-live");
+  if (!host || !message) return;
+  host.textContent = "";
+  requestAnimationFrame(() => { host.textContent = message; });
+}
+
+function rowHadFocus() {
+  return document.activeElement?.closest?.(".memory-row") != null;
+}
+
+function focusActiveRow() {
+  requestAnimationFrame(() => {
+    document.querySelector("#page-memory .memory-row.active")?.focus();
+  });
 }
 
 function readStoredScope() {
@@ -559,20 +604,22 @@ async function setScope(mode, key = null) {
   m.loaded = {};
   m.errors = {};
   m.recent = { memories: null, lessons: null, sessions: null, graph: null, errors: {}, loading: false };
+  m.returnTo = null;
   m.memories = {
     ...m.memories, items: [], total: 0, offset: 0, q: "", latest: false,
-    selected: null, detail: null, nextCursor: null,
+    selected: null, detail: null, detailOpen: false, nextCursor: null,
   };
-  m.lessons = { ...m.lessons, items: [], selected: null, q: "", page: 1 };
+  m.lessons = { ...m.lessons, items: [], selected: null, q: "", page: 1, detailOpen: false };
   m.sessions = {
     ...m.sessions, items: [], selected: null, q: "", page: 1, nextCursor: null,
-    observations: [], obsFor: null, obsLoading: false, obsError: null,
+    observations: [], obsFor: null, obsLoading: false, obsError: null, detailOpen: false,
   };
-  m.links = { ...m.links, nodes: [], edges: [], degrees: {}, total: 0, selected: null, q: "" };
+  m.links = { ...m.links, nodes: [], edges: [], degrees: {}, total: 0, selected: null, q: "", detailOpen: false };
   m.activity = { ...m.activity, items: [], q: "", page: 1, legacyFrozen: false };
   renderScope();
   renderTabCounts();
   renderBanner();
+  announce(`Memory scope: ${scopeLabel()}`);
   await loadView(m.view, { force: true });
 }
 
@@ -846,7 +893,7 @@ function tagsHTML(values, label) {
 function memoryRowHTML(mem) {
   const selected = m.memories.selected === mem.id;
   const superseded = mem.isLatest === false;
-  return `<button class="memory-row${selected ? " active" : ""}" data-memory-id="${esc(mem.id)}" data-row-key="${esc(mem.id)}" aria-current="${selected ? "true" : "false"}">
+  return `<button class="memory-row${selected ? " active" : ""}" data-memory-id="${esc(mem.id)}" data-row-key="${esc(mem.id)}" aria-current="${selected ? "true" : "false"}" tabindex="${selected ? 0 : -1}">
     <span class="memory-row-top"><strong>${esc(titleOf(mem))}</strong><span class="memory-row-age">${esc(relTime(mem.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(snippet(mem.content, 170))}</span>
     <span class="memory-row-meta">${ownerChip(mem)}${chip(mem.type || "fact")}${superseded ? chip("superseded", "chip-warn") : ""}${arr(mem.concepts).length ? chip(`${arr(mem.concepts).length} concepts`) : ""}${arr(mem.files).length ? chip(`${arr(mem.files).length} files`) : ""}</span>
@@ -866,6 +913,7 @@ function memoryDetailHTML(mem) {
   const origin = mem.origin || {};
   return `<div class="memory-detail-head">
     <div class="memory-detail-badges">
+      ${returnChip()}
       ${chip(mem.type || "fact")}
       ${mem.isLatest === false ? chip("superseded", "chip-warn") : chip("latest", "chip-ok")}
       ${mem.project ? chip(`project: ${snippet(mem.project, 46)}`) : ""}
@@ -884,7 +932,12 @@ function memoryDetailHTML(mem) {
   ${sessions.length ? `<div class="memory-detail-section"><span class="memory-detail-label">Sessions</span><div class="memory-tags">${sessions.map((id) => `<button class="chip memory-chip-button" data-open-session="${esc(id)}">${esc(id)}</button>`).join("")}</div></div>` : ""}
   ${supersedes.length ? `<div class="memory-detail-section"><span class="memory-detail-label">Supersedes</span><div class="memory-tags">${supersedes.map((id) => `<button class="chip memory-chip-button" data-open-memory="${esc(id)}">${esc(id)}</button>`).join("")}</div></div>` : ""}
   ${related.length ? `<div class="memory-detail-section"><span class="memory-detail-label">Related</span><div class="memory-tags">${related.map((id) => `<button class="chip memory-chip-button" data-open-memory="${esc(id)}">${esc(id)}</button>`).join("")}</div></div>` : ""}
-  ${observations.length ? `<div class="memory-detail-section"><span class="memory-detail-label">Source observations</span><div class="memory-tags">${observations.map((id) => chip(id)).join("")}</div></div>` : ""}
+  ${observations.length ? `<div class="memory-detail-section"><span class="memory-detail-label">Source observations</span><div class="memory-tags">${observations.map((id) => {
+    const loaded = m.sessions.observations.find((obs) => obs.id === id);
+    return loaded
+      ? `<button class="chip memory-chip-button" data-memory-observation="${esc(id)}">${esc(id)}</button>`
+      : `<span class="chip" title="Not loaded here. Open the session to read this observation.">${esc(id)}</span>`;
+  }).join("")}</div></div>` : ""}
   <div class="memory-meta-grid">
     ${meta("ID", mem.id)}
     ${meta("Origin", origin.channel || "unknown")}
@@ -946,10 +999,12 @@ function renderMemories() {
   }
 
   const pinned = vm.detail && !items.some((item) => item.id === vm.detail.id);
+  const detailOpen = m.memories.detailOpen && Boolean(detail);
   root.innerHTML = `${toolbar}${viewWarning("memories")}
-    <div class="memory-split">
+    <div class="memory-split${detailOpen ? " detail-open" : ""}">
       <div class="memory-list card" id="memory-list" aria-label="Memories">${items.map(memoryRowHTML).join("")}</div>
       <div class="memory-detail card" id="memory-detail">
+        ${backButton("memories")}
         ${pinned ? `<div class="memory-pinned-note">${icon("search", 13)} Opened from search. It is not on this page of the list.</div>` : ""}
         ${memoryDetailHTML(detail)}
       </div>
@@ -1015,7 +1070,7 @@ function currentLessonGroups() {
 
 function lessonRowHTML(lesson, nested = false) {
   const selected = m.lessons.selected === lesson.id;
-  return `<button class="memory-row${nested ? " memory-row-nested" : ""}${selected ? " active" : ""}" data-memory-lesson="${esc(lesson.id)}" data-row-key="${esc(lesson.id)}" aria-current="${selected ? "true" : "false"}">
+  return `<button class="memory-row${nested ? " memory-row-nested" : ""}${selected ? " active" : ""}" data-memory-lesson="${esc(lesson.id)}" data-row-key="${esc(lesson.id)}" aria-current="${selected ? "true" : "false"}" tabindex="${selected ? 0 : -1}">
     <span class="memory-row-top"><strong>${esc(snippet(lesson.content, 110))}</strong><span class="memory-row-age">${esc(relTime(lesson.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(snippet(lesson.context || lesson.project || "No context stored", 140))}</span>
     <span class="memory-row-meta">${ownerChip(lesson)}${chip(confidenceText(lesson.confidence))}${arr(lesson.tags).slice(0, 3).map((tag) => chip(`#${tag}`)).join("")}${lesson.reinforcements ? chip(`${lesson.reinforcements} reinforcements`) : ""}</span>
@@ -1049,7 +1104,7 @@ function lessonDetailHTML(lesson) {
   }
   const confidence = Math.max(0, Math.min(1, Number(lesson.confidence) || 0));
   return `<div class="memory-detail-head">
-    <div class="memory-detail-badges">${chip("lesson")}${chip(confidenceText(lesson.confidence), confidence >= 0.7 ? "chip-ok" : "")}${lesson.project ? chip(`project: ${snippet(lesson.project, 42)}`) : ""}</div>
+    <div class="memory-detail-badges">${returnChip()}${chip("lesson")}${chip(confidenceText(lesson.confidence), confidence >= 0.7 ? "chip-ok" : "")}${lesson.project ? chip(`project: ${snippet(lesson.project, 42)}`) : ""}</div>
     <h3>${esc(snippet(lesson.content, 130))}</h3>
     <div class="memory-detail-sub">created ${esc(relTime(lesson.createdAt))} - ${esc(fullTime(lesson.createdAt))}</div>
     <div class="memory-detail-actions">
@@ -1132,9 +1187,9 @@ function renderLessons() {
   }
 
   root.innerHTML = `${toolbar}${viewWarning("lessons")}
-    <div class="memory-split">
+    <div class="memory-split${m.lessons.detailOpen && detail ? " detail-open" : ""}">
       <div class="memory-list card" id="memory-lessons-list" aria-label="Lessons">${pageGroups.map((group) => group.items.length > 1 ? lessonStackHTML(group) : lessonRowHTML(group.items[0])).join("")}</div>
-      <div class="memory-detail card">${lessonDetailHTML(detail)}</div>
+      <div class="memory-detail card">${backButton("lessons")}${lessonDetailHTML(detail)}</div>
     </div>
     ${paginationHTML("lessons", page, pages, groups.length, offset, pageGroups.length, m.lessons.group ? "stacks" : "lessons")}`;
 }
@@ -1155,7 +1210,7 @@ function filteredSessions() {
 function sessionRowHTML(session) {
   const selected = m.sessions.selected === session.id;
   const label = session.summary?.title || basename(session.project || session.cwd || session.id);
-  return `<button class="memory-row${selected ? " active" : ""}" data-memory-session="${esc(session.id)}" data-row-key="${esc(session.id)}" aria-current="${selected ? "true" : "false"}">
+  return `<button class="memory-row${selected ? " active" : ""}" data-memory-session="${esc(session.id)}" data-row-key="${esc(session.id)}" aria-current="${selected ? "true" : "false"}" tabindex="${selected ? 0 : -1}">
     <span class="memory-row-top"><strong>${esc(label)}</strong><span class="memory-row-age">${esc(relTime(session.startedAt))}</span></span>
     <span class="memory-row-snippet">${esc(session.summary?.narrative ? snippet(session.summary.narrative, 150) : session.cwd || session.id)}</span>
     <span class="memory-row-meta">${ownerChip(session)}${statusChip(session.status)}${chip(`${numberText(session.observationCount)} obs`)}${session.project ? chip(snippet(session.project, 38)) : ""}</span>
@@ -1205,7 +1260,7 @@ function sessionDetailHTML(session) {
   const summaryFiles = arr(summary?.filesModified);
   const summaryConcepts = arr(summary?.concepts);
   return `<div class="memory-detail-head">
-    <div class="memory-detail-badges">${statusChip(session.status)}${chip(`${numberText(session.observationCount)} observations`)}</div>
+    <div class="memory-detail-badges">${returnChip()}${statusChip(session.status)}${chip(`${numberText(session.observationCount)} observations`)}</div>
     <h3>${esc(summary?.title || basename(session.project || session.cwd || session.id))}</h3>
     <div class="memory-detail-sub">started ${esc(relTime(session.startedAt))} - ${esc(fullTime(session.startedAt))} - lasted ${esc(durationBetween(session.startedAt, session.endedAt))}</div>
     <div class="memory-detail-actions">
@@ -1283,9 +1338,9 @@ function renderSessions() {
   }
 
   root.innerHTML = `${toolbar}${viewWarning("sessions")}
-    <div class="memory-split">
+    <div class="memory-split${m.sessions.detailOpen && detail ? " detail-open" : ""}">
       <div class="memory-list card" id="memory-sessions-list" aria-label="Sessions">${items.map(sessionRowHTML).join("")}</div>
-      <div class="memory-detail card">${sessionDetailHTML(detail)}</div>
+      <div class="memory-detail card">${backButton("sessions")}${sessionDetailHTML(detail)}</div>
     </div>
     ${paginationHTML("sessions", page, pages, total, offset, items.length)}`;
 }
@@ -1307,7 +1362,7 @@ function filteredNodes() {
 function nodeRowHTML(node) {
   const selected = m.links.selected === node.id;
   const degree = Number(m.links.degrees?.[node.id] ?? 0);
-  return `<button class="memory-row${selected ? " active" : ""}" data-memory-node="${esc(node.id)}" data-row-key="${esc(node.id)}" aria-current="${selected ? "true" : "false"}">
+  return `<button class="memory-row${selected ? " active" : ""}" data-memory-node="${esc(node.id)}" data-row-key="${esc(node.id)}" aria-current="${selected ? "true" : "false"}" tabindex="${selected ? 0 : -1}">
     <span class="memory-row-top"><strong>${esc(node.name || node.id)}</strong><span class="memory-row-age">${esc(relTime(node.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(node.id)}</span>
     <span class="memory-row-meta">${chip(node.type || "node")}${chip(`${degree} ${degree === 1 ? "link" : "links"}`)}${arr(node.sourceObservationIds).length ? chip(`${arr(node.sourceObservationIds).length} sources`) : ""}</span>
@@ -1320,7 +1375,7 @@ function nodeDetailHTML(node) {
   }
   const degree = Number(m.links.degrees?.[node.id] ?? 0);
   return `<div class="memory-detail-head">
-    <div class="memory-detail-badges">${chip(node.type || "node")}${chip(`${degree} ${degree === 1 ? "link" : "links"}`)}${node.stale ? chip("stale", "chip-warn") : ""}</div>
+    <div class="memory-detail-badges">${returnChip()}${chip(node.type || "node")}${chip(`${degree} ${degree === 1 ? "link" : "links"}`)}${node.stale ? chip("stale", "chip-warn") : ""}</div>
     <h3>${esc(node.name || node.id)}</h3>
     <div class="memory-detail-sub">created ${esc(relTime(node.createdAt))} - ${esc(fullTime(node.createdAt))}</div>
     <div class="memory-detail-actions">
@@ -1395,9 +1450,9 @@ function renderLinks() {
   }
 
   root.innerHTML = `${toolbar}${viewWarning("links")}
-    <div class="memory-split">
+    <div class="memory-split${m.links.detailOpen && detail ? " detail-open" : ""}">
       <div class="memory-list card" id="memory-links-list" aria-label="Graph nodes">${nodes.map(nodeRowHTML).join("")}</div>
-      <div class="memory-detail card">${nodeDetailHTML(detail)}</div>
+      <div class="memory-detail card">${backButton("links")}${nodeDetailHTML(detail)}</div>
     </div>
     ${edgesHTML}`;
 }
@@ -1599,6 +1654,10 @@ async function runSearch() {
   m.search.loading = false;
   if (submit) submit.disabled = false;
   renderSearchResults();
+  const failed = Object.keys(errors).length;
+  announce(failed === 0
+    ? `${m.search.memories.length + m.search.lessons.length + m.search.observations.length} search results for ${m.search.query} in ${scopeLabel()}`
+    : `Search finished with ${failed} unavailable source${failed === 1 ? "" : "s"} for ${m.search.query}`);
   $("#memory-search-results")?.scrollIntoView({ block: "start", behavior: "auto" });
 }
 
@@ -1903,18 +1962,25 @@ async function refreshSnapshotSilently() {
 function selectMemory(id) {
   const item = m.memories.items.find((memory) => memory.id === id);
   if (!item) return;
+  const hadFocus = rowHadFocus();
   m.memories.selected = id;
   m.memories.detail = item;
+  m.memories.detailOpen = true;
   renderMemories();
+  if (hadFocus) focusActiveRow();
 }
 
 function selectLesson(id) {
+  const hadFocus = rowHadFocus();
   m.lessons.selected = id;
+  m.lessons.detailOpen = true;
   renderLessons();
+  if (hadFocus) focusActiveRow();
 }
 
 function chooseSession(id, { load = true } = {}) {
   m.sessions.selected = id;
+  m.sessions.detailOpen = true;
   m.sessions.obsFor = id;
   m.sessions.observations = [];
   m.sessions.obsError = null;
@@ -1924,6 +1990,7 @@ function chooseSession(id, { load = true } = {}) {
 
 function selectSession(id) {
   if (m.sessions.selected === id && m.sessions.obsFor === id) {
+    m.sessions.detailOpen = true;
     renderSessions();
     return;
   }
@@ -1932,12 +1999,13 @@ function selectSession(id) {
 
 function selectNode(id) {
   m.links.selected = id;
+  m.links.detailOpen = true;
   renderLinks();
 }
 
-async function openMemory(id) {
+async function openMemory(id, { keepReturn = false } = {}) {
   if (!id) return;
-  await setActiveView("memories");
+  await setActiveView("memories", { keepReturn });
   const item = m.memories.items.find((memory) => memory.id === id);
   if (item) {
     selectMemory(id);
@@ -1948,15 +2016,16 @@ async function openMemory(id) {
     if (!data?.memory) throw new Error("The memory was not returned.");
     m.memories.selected = id;
     m.memories.detail = data.memory;
+    m.memories.detailOpen = true;
     renderMemories();
   } catch (err) {
     toast(normalizeError(err).message || "Could not open that memory.", "error");
   }
 }
 
-async function openLesson(id) {
+async function openLesson(id, { keepReturn = false } = {}) {
   if (!id) return;
-  await setActiveView("lessons");
+  await setActiveView("lessons", { keepReturn });
   let item = m.lessons.items.find((lesson) => lesson.id === id);
   if (!item) {
     await loadLessons();
@@ -1975,9 +2044,9 @@ async function openLesson(id) {
   selectLesson(id);
 }
 
-async function openSession(id) {
+async function openSession(id, { keepReturn = false } = {}) {
   if (!id) return;
-  await setActiveView("sessions");
+  await setActiveView("sessions", { keepReturn });
   let item = m.sessions.items.find((session) => session.id === id);
   if (!item) {
     try {
@@ -1999,9 +2068,9 @@ async function openSession(id) {
   chooseSession(id);
 }
 
-async function openNode(id) {
+async function openNode(id, { keepReturn = false } = {}) {
   if (!id) return;
-  await setActiveView("links");
+  await setActiveView("links", { keepReturn });
   if (!m.links.nodes.some((node) => node.id === id)) {
     toast("That node is no longer in the graph snapshot.", "error");
     return;
@@ -2266,8 +2335,9 @@ async function loadView(view, { force = false } = {}) {
   else if (view === "activity") await loadActivity();
 }
 
-async function setActiveView(view) {
+async function setActiveView(view, { keepReturn = false } = {}) {
   if (!VIEWS.includes(view)) return;
+  if (!keepReturn) m.returnTo = null;
   clearSearch();
   m.view = view;
   $$(".memory-tab").forEach((tab) => {
@@ -2320,7 +2390,7 @@ function rerenderKeepingFocus(selector, render) {
   }
 }
 
-function onMemoryClick(event) {
+async function onMemoryClick(event) {
   const target = event.target;
   if (!(target instanceof Element)) return;
 
@@ -2419,9 +2489,17 @@ function onMemoryClick(event) {
   if (stack) {
     event.preventDefault();
     const signature = stack.dataset.memoryLessonStack;
+    const hadFocus = document.activeElement === stack;
     if (m.lessons.expanded.has(signature)) m.lessons.expanded.delete(signature);
     else m.lessons.expanded.add(signature);
     renderLessons();
+    announce(`${m.lessons.expanded.has(signature) ? "Expanded" : "Collapsed"} similar lesson stack`);
+    if (hadFocus) {
+      requestAnimationFrame(() => {
+        [...document.querySelectorAll("[data-memory-lesson-stack]")]
+          .find((element) => element.dataset.memoryLessonStack === signature)?.focus();
+      });
+    }
     return;
   }
 
@@ -2454,31 +2532,64 @@ function onMemoryClick(event) {
     return;
   }
 
+  const back = target.closest("[data-memory-back]");
+  if (back) {
+    event.preventDefault();
+    const kind = back.dataset.memoryBack;
+    if (kind === "memories") { m.memories.detailOpen = false; renderMemories(); }
+    else if (kind === "lessons") { m.lessons.detailOpen = false; renderLessons(); }
+    else if (kind === "sessions") { m.sessions.detailOpen = false; renderSessions(); }
+    else if (kind === "links") { m.links.detailOpen = false; renderLinks(); }
+    return;
+  }
+
+  const returnButton = target.closest("[data-memory-return]");
+  if (returnButton) {
+    event.preventDefault();
+    const backTo = m.returnTo;
+    m.returnTo = null;
+    if (!backTo) return;
+    await setActiveView(backTo.view);
+    if (backTo.view === "memories") selectMemory(backTo.id);
+    else if (backTo.view === "lessons") selectLesson(backTo.id);
+    else if (backTo.view === "sessions") chooseSession(backTo.id);
+    else if (backTo.view === "links") selectNode(backTo.id);
+    return;
+  }
+
   const openMemoryButton = target.closest("[data-open-memory]");
   if (openMemoryButton) {
     event.preventDefault();
-    openMemory(openMemoryButton.dataset.openMemory);
+    const fromDetail = Boolean(target.closest(".memory-detail"));
+    if (fromDetail) rememberReturn();
+    openMemory(openMemoryButton.dataset.openMemory, { keepReturn: fromDetail });
     return;
   }
 
   const openLessonButton = target.closest("[data-open-lesson]");
   if (openLessonButton) {
     event.preventDefault();
-    openLesson(openLessonButton.dataset.openLesson);
+    const fromDetail = Boolean(target.closest(".memory-detail"));
+    if (fromDetail) rememberReturn();
+    openLesson(openLessonButton.dataset.openLesson, { keepReturn: fromDetail });
     return;
   }
 
   const openSessionButton = target.closest("[data-open-session]");
   if (openSessionButton) {
     event.preventDefault();
-    openSession(openSessionButton.dataset.openSession);
+    const fromDetail = Boolean(target.closest(".memory-detail"));
+    if (fromDetail) rememberReturn();
+    openSession(openSessionButton.dataset.openSession, { keepReturn: fromDetail });
     return;
   }
 
   const openNodeButton = target.closest("[data-open-node]");
   if (openNodeButton) {
     event.preventDefault();
-    openNode(openNodeButton.dataset.openNode);
+    const fromDetail = Boolean(target.closest(".memory-detail"));
+    if (fromDetail) rememberReturn();
+    openNode(openNodeButton.dataset.openNode, { keepReturn: fromDetail });
     return;
   }
 
@@ -2524,6 +2635,15 @@ function onMemoryClick(event) {
     const observation = [...m.search.observations, ...m.sessions.observations].find((item) => item.id === id);
     if (observation) showObservationModal(observation);
     else toast("That observation is no longer available.", "error");
+    return;
+  }
+
+  const observation = target.closest("[data-memory-observation]");
+  if (observation) {
+    event.preventDefault();
+    const found = m.sessions.observations.find((item) => item.id === observation.dataset.memoryObservation);
+    if (found) showObservationModal(found);
+    else toast("That observation is no longer loaded.", "error");
     return;
   }
 
