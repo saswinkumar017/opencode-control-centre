@@ -1030,6 +1030,12 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 .memory-problem { display: flex; align-items: flex-start; gap: 9px; }
 .memory-problem .chip { flex: 0 0 auto; margin-top: 1px; }
 .memory-problem p { color: var(--muted); font-size: var(--fs-sm); line-height: 1.55; }
+.memory-attention-card { margin-bottom: 14px; }
+.memory-attention-list { display: flex; flex-direction: column; gap: 9px; }
+.memory-attention-row { display: flex; align-items: flex-start; gap: 9px; }
+.memory-attention-row .chip { flex: 0 0 auto; margin-top: 1px; }
+.memory-attention-row p { flex: 1; min-width: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.55; }
+.memory-attention-row .btn { flex: 0 0 auto; }
 .memory-ok-note { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-sm); padding: 6px 2px; }
 .memory-ok-note svg { width: 16px; height: 16px; stroke: var(--ok); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .memory-flag-list { display: flex; flex-direction: column; gap: 4px; }

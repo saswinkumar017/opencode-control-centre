@@ -14,7 +14,7 @@ const SCOPE_STORAGE_KEY = "occ.memory.scope";
 
 const m = {
   started: false,
-  scope: { mode: "all", key: null, known: [], linked: new Set(), loading: false, error: null, token: 0 },
+  scope: { mode: "all", key: null, known: [], linked: new Set(), special: { legacy: 0, global: 0 }, loading: false, error: null, token: 0 },
   view: "overview",
   snapshot: null,
   snapshotAt: 0,
@@ -481,20 +481,28 @@ async function loadScopeOptions() {
     // Facets describe records that exist. The project registry describes links
     // that exist even before the first record, so neither source can replace
     // the other. A failure in one still leaves the other usable.
-    const [memories, sessions, links] = await Promise.allSettled([
+    const [memories, sessions, links, legacy, global] = await Promise.allSettled([
       call(() => api.memoryMemories(null, 25, 0, false, "*", true)),
       call(() => api.memorySessions(null, 25, null, "*", true)),
       api.listProjectLinks(),
+      call(() => api.memoryMemories(null, 1, 0, false, "__legacy__")),
+      call(() => api.memoryMemories(null, 1, 0, false, "__global__")),
     ]);
     if (token !== m.scope.token) return;
     const tally = new Map();
     const labels = new Map();
     const linked = new Set();
+    // Facets omit the legacy and global buckets, so read their totals directly.
+    const special = {
+      legacy: legacy.status === "fulfilled" ? Number(legacy.value.total) || 0 : 0,
+      global: global.status === "fulfilled" ? Number(global.value.total) || 0 : 0,
+    };
     const add = (facets) => {
       for (const entry of Array.isArray(facets?.projects) ? facets.projects : []) {
         const value = normalizeProjectKey(entry?.value);
-        if (!value || value === "__legacy__" || value === "__global__" || value === "*") continue;
-        tally.set(value, (tally.get(value) || 0) + (Number(entry.count) || 0));
+        const count = Number(entry?.count) || 0;
+        if (!value || value === "*" || value === "__legacy__" || value === "__global__") continue;
+        tally.set(value, (tally.get(value) || 0) + count);
       }
     };
     if (memories.status === "fulfilled") add(memories.value.facets);
@@ -515,6 +523,7 @@ async function loadScopeOptions() {
         || b.count - a.count
         || a.value.localeCompare(b.value));
     m.scope.linked = linked;
+    m.scope.special = special;
     const facetFailures = [memories, sessions].filter((entry) => entry.status === "rejected");
     m.scope.error = facetFailures.length === 2
       ? normalizeError(facetFailures[0].reason)
@@ -525,6 +534,8 @@ async function loadScopeOptions() {
     if (token === m.scope.token) {
       m.scope.loading = false;
       renderScope();
+      // The attention rows derive from owner facets that only just arrived.
+      if (m.view === "overview" && m.snapshot) renderOverview();
     }
   }
 }
@@ -664,7 +675,6 @@ function renderOverview() {
   const recMemories = Array.isArray(recent.memories) ? recent.memories : [];
   const recLessons = Array.isArray(recent.lessons) ? recent.lessons : [];
   const recSessions = Array.isArray(recent.sessions) ? recent.sessions : [];
-  const recNodes = Array.isArray(recent.graph?.nodes) ? recent.graph.nodes : [];
 
   const memoryCard = `<div class="memory-stat"><span class="memory-stat-label">Memories</span><strong>${numberText(counts.memories)}</strong><span class="memory-stat-sub">${numberText(counts.latestMemories)} current</span></div>`;
   const lessonCard = `<div class="memory-stat"><span class="memory-stat-label">Lessons</span><strong>${numberText(counts.lessons)}</strong><span class="memory-stat-sub">learned rules</span></div>`;
@@ -672,36 +682,61 @@ function renderOverview() {
   const observationCard = `<div class="memory-stat"><span class="memory-stat-label">Observations</span><strong>${numberText(counts.observations)}</strong><span class="memory-stat-sub">captured evidence</span></div>`;
   const linkCard = `<div class="memory-stat"><span class="memory-stat-label">Linked files</span><strong>${numberText(counts.graphNodes)}</strong><span class="memory-stat-sub">${numberText(counts.graphEdges)} relations</span></div>`;
 
-  const recentMemoryHTML = recMemories.length
-    ? recMemories.slice(0, 3).map((mem) => `<button class="memory-mini-row" data-open-memory="${esc(mem.id)}">
-        <span class="memory-mini-main"><strong>${esc(titleOf(mem))}</strong><span>${esc(snippet(mem.content, 120))}</span></span>
-        <span class="memory-mini-side">${chip(mem.type || "fact")}<span>${esc(relTime(mem.createdAt))}</span></span>
-      </button>`).join("")
-    : `<p class="memory-quiet">${recentLoading ? "Loading recent memories..." : recentErrors.memories ? esc(recentErrors.memories.message) : "No memories yet."}</p>`;
+  // One merged "what changed" list instead of four copies of the tabs.
+  const recentItems = [
+    ...recMemories.map((mem) => ({
+      at: mem.createdAt, kind: "memory", id: mem.id,
+      title: titleOf(mem), sub: `${mem.type || "fact"} · ${numberText(arr(mem.concepts).length)} concepts`,
+      attrs: `data-open-memory="${esc(mem.id)}"`,
+    })),
+    ...recLessons.map((lesson) => ({
+      at: lesson.createdAt, kind: "lesson", id: lesson.id || lesson.lessonId,
+      title: snippet(lesson.content, 90),
+      sub: arr(lesson.tags).slice(0, 3).map((tag) => `#${tag}`).join(" ") || `confidence ${confidenceText(lesson.confidence)}`,
+      attrs: `data-open-lesson="${esc(lesson.id || lesson.lessonId)}"`,
+    })),
+    ...recSessions.map((session) => ({
+      at: session.startedAt, kind: "session", id: session.id,
+      title: session.summary?.title || basename(session.project || session.cwd || session.id),
+      sub: `${numberText(session.observationCount)} observations · ${session.status || "unknown"}`,
+      attrs: `data-open-session="${esc(session.id)}"`,
+    })),
+  ].filter((item) => item.id)
+    .sort((a, b) => new Date(b.at || 0).getTime() - new Date(a.at || 0).getTime())
+    .slice(0, 6);
 
-  const recentLessonHTML = recLessons.length
-    ? recLessons.slice(0, 3).map((lesson) => `<button class="memory-mini-row" data-open-lesson="${esc(lesson.id || lesson.lessonId)}">
-        <span class="memory-mini-main"><strong>${esc(snippet(lesson.content, 90))}</strong><span>${esc(arr(lesson.tags).slice(0, 3).map((tag) => `#${tag}`).join(" "))}</span></span>
-        <span class="memory-mini-side">${chip(confidenceText(lesson.confidence))}<span>${esc(relTime(lesson.createdAt))}</span></span>
+  const recentError = recentErrors.memories || recentErrors.lessons || recentErrors.sessions;
+  const recentHTML = recentItems.length
+    ? recentItems.map((item) => `<button class="memory-mini-row" ${item.attrs}>
+        <span class="memory-mini-main"><strong>${esc(item.title)}</strong><span>${esc(item.sub)}</span></span>
+        <span class="memory-mini-side">${chip(item.kind)}<span>${esc(relTime(item.at))}</span></span>
       </button>`).join("")
-    : `<p class="memory-quiet">${recentLoading ? "Loading recent lessons..." : recentErrors.lessons ? esc(recentErrors.lessons.message) : "No lessons yet."}</p>`;
+    : `<p class="memory-quiet">${recentLoading ? "Loading recent changes..." : recentError ? esc(recentError.message) : "No recent changes."}</p>`;
 
-  const recentSessionHTML = recSessions.length
-    ? recSessions.slice(0, 3).map((session) => `<button class="memory-mini-row" data-open-session="${esc(session.id)}">
-        <span class="memory-mini-main"><strong>${esc(session.summary?.title || basename(session.project || session.cwd || session.id))}</strong><span>${esc(session.summary?.narrative ? snippet(session.summary.narrative, 100) : `${numberText(session.observationCount)} observations`)}</span></span>
-        <span class="memory-mini-side">${statusChip(session.status)}<span>${esc(relTime(session.startedAt))}</span></span>
-      </button>`).join("")
-    : `<p class="memory-quiet">${recentLoading ? "Loading recent sessions..." : recentErrors.sessions ? esc(recentErrors.sessions.message) : "No sessions captured yet."}</p>`;
+  // Attention is only what is wrong or needs a decision, not a second copy of
+  // the feature list.
+  const attention = [];
+  problems.forEach((problem) => attention.push({
+    code: problem.code || "problem",
+    text: problem.message || "",
+    warn: true,
+  }));
+  const capturePending = Number(report.capture?.inbox?.pending) || 0;
+  const captureDead = Number(report.capture?.inbox?.dead) || 0;
+  if (capturePending) attention.push({ code: "capture pending", text: `${numberText(capturePending)} captured items are waiting to be processed.`, warn: true });
+  if (captureDead) attention.push({ code: "capture dead letters", text: `${numberText(captureDead)} captured items failed processing.`, warn: true });
+  const vectorBackfill = Number(s.indexes?.pendingVectorBackfill ?? report.index?.pendingVectorBackfill) || 0;
+  if (vectorBackfill) attention.push({ code: "vector backfill", text: `${numberText(vectorBackfill)} records still need embeddings.`, warn: false });
+  const special = m.scope.special || { legacy: 0, global: 0 };
+  if (special.legacy) attention.push({ code: "unattributed", text: `${numberText(special.legacy)} records have no trustworthy project.`, warn: true, scope: "legacy" });
+  if (special.global) attention.push({ code: "shared", text: `${numberText(special.global)} records are explicitly shared with every project.`, warn: false, scope: "global" });
 
-  const recentNodeHTML = recNodes.length
-    ? recNodes.slice(0, 5).map((node) => `<button class="memory-mini-row" data-open-node="${esc(node.id)}">
-        <span class="memory-mini-main"><strong>${esc(node.name || node.id)}</strong><span>${esc(node.type || "node")} - ${numberText(recent.graph?.degrees?.[node.id] ?? 0)} links</span></span>
-        <span class="memory-mini-side">${icon("link", 14)}</span>
-      </button>`).join("")
-    : `<p class="memory-quiet">${recentLoading ? "Loading linked files..." : recentErrors.graph ? esc(recentErrors.graph.message) : "No linked files yet."}</p>`;
-
-  const problemHTML = problems.length
-    ? `<div class="memory-problem-list">${problems.map((problem) => `<div class="memory-problem">${chip(problem.code || "problem", "chip-warn")}<p>${esc(problem.message || "")}</p></div>`).join("")}</div>`
+  const attentionHTML = attention.length
+    ? attention.map((item) => `<div class="memory-attention-row">
+        ${chip(item.code, item.warn ? "chip-warn" : "")}
+        <p>${esc(item.text)}</p>
+        ${item.scope ? `<button class="btn btn-ghost btn-sm" data-memory-scope-jump="${esc(item.scope)}">View</button>` : ""}
+      </div>`).join("")
     : `<div class="memory-ok-note">${icon("checkCircle", 16)} No problems reported by agentmemory.</div>`;
 
   const flagHTML = flags.length
@@ -736,32 +771,18 @@ function renderOverview() {
 
     ${emptyEverything ? `<div class="card memory-empty-callout">${emptyHTML("Nothing remembered yet", "Add a memory, or run an OpenCode session with agentmemory capturing. This workspace only reads what the local service already has.", canAddMemory() ? `<button class="btn btn-primary btn-sm" data-memory-add>${icon("plus", 14)} Add memory</button>` : "")}</div>` : ""}
 
+    <div class="card memory-attention-card">
+      <div class="card-head"><div class="card-title">${icon("alert", 16)} Needs attention</div>${attention.length ? chip(`${attention.length} ${attention.length === 1 ? "item" : "items"}`, "chip-warn") : chip("clear", "chip-ok")}</div>
+      <div class="memory-attention-list">${attentionHTML}</div>
+    </div>
+
     <div class="memory-counts">${memoryCard}${lessonCard}${sessionCard}${observationCard}${linkCard}</div>
     ${m.scope.mode === "all" ? "" : `<p class="memory-counts-note">${icon("info", 13)}<span>These totals are store-wide. Tabs and lists show the current scope: ${esc(scopeLabel())}.</span></p>`}
 
     <div class="memory-overview-grid">
       <div class="card">
-        <div class="card-head"><div class="card-title">${icon("layers", 16)} Recent memories</div><button class="btn btn-ghost btn-sm" data-open-view="memories">Open</button></div>
-        <div class="memory-mini-list">${recentMemoryHTML}</div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">${icon("zap", 16)} Recent lessons</div><button class="btn btn-ghost btn-sm" data-open-view="lessons">Open</button></div>
-        <div class="memory-mini-list">${recentLessonHTML}</div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">${icon("clock", 16)} Recent sessions</div><button class="btn btn-ghost btn-sm" data-open-view="sessions">Open</button></div>
-        <div class="memory-mini-list">${recentSessionHTML}</div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">${icon("link", 16)} Linked files</div><button class="btn btn-ghost btn-sm" data-open-view="links">Open</button></div>
-        <div class="memory-mini-list">${recentNodeHTML}</div>
-      </div>
-    </div>
-
-    <div class="memory-overview-grid">
-      <div class="card">
-        <div class="card-head"><div class="card-title">${icon("alert", 16)} Needs attention</div>${problems.length ? chip(`${problems.length} notes`, "chip-warn") : chip("clear", "chip-ok")}</div>
-        ${problemHTML}
+        <div class="card-head"><div class="card-title">${icon("clock", 16)} Recently changed</div><button class="btn btn-ghost btn-sm" data-open-view="activity">Open activity</button></div>
+        <div class="memory-mini-list">${recentHTML}</div>
       </div>
       <div class="card">
         <div class="card-head"><div class="card-title">${icon("shield", 16)} Features</div>${chip(`${flags.filter((flag) => !flag.enabled).length} off`)}</div>
@@ -1605,11 +1626,6 @@ async function loadOverviewExtras() {
       const data = await call(() => api.memorySessions(null, 3, null, project));
       return Array.isArray(data.sessions) ? data.sessions : [];
     }],
-    ["graph", async () => {
-      if (m.loaded.links) return { nodes: m.links.nodes.slice(0, 5), degrees: m.links.degrees };
-      const data = await call(() => api.memoryGraph(null, null, 5, 0, project));
-      return { nodes: Array.isArray(data.nodes) ? data.nodes : [], degrees: data.degrees || {} };
-    }],
   ];
   const results = await Promise.allSettled(tasks.map(([, load]) => load()));
   if (token !== m.scope.token) return;
@@ -2299,6 +2315,13 @@ function onMemoryClick(event) {
     } else {
       loadView(what, { force: true });
     }
+    return;
+  }
+
+  const scopeJump = target.closest("[data-memory-scope-jump]");
+  if (scopeJump) {
+    event.preventDefault();
+    runScopeChange(scopeJump.dataset.memoryScopeJump);
     return;
   }
 
