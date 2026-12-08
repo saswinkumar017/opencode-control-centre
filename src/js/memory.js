@@ -1483,7 +1483,7 @@ function renderActivity() {
 function searchMemoryHTML(mem) {
   return `<button class="memory-result" data-memory-search-memory="${esc(mem.id)}">
     <span class="memory-result-main"><strong>${esc(titleOf(mem))}</strong><span>${esc(snippet(mem.content, 190))}</span></span>
-    <span class="memory-result-side">${chip(mem.type || "fact")}<span>${esc(relTime(mem.createdAt))}</span></span>
+    <span class="memory-result-side">${ownerChip(mem)}${chip(mem.type || "fact")}<span>${esc(relTime(mem.createdAt))}</span></span>
   </button>`;
 }
 
@@ -1491,7 +1491,7 @@ function searchLessonHTML(lesson) {
   const id = lesson.id || lesson.lessonId;
   return `<button class="memory-result" data-memory-search-lesson="${esc(id)}">
     <span class="memory-result-main"><strong>${esc(snippet(lesson.content, 120))}</strong><span>${esc(arr(lesson.tags).slice(0, 4).map((tag) => `#${tag}`).join(" ") || lesson.project || "lesson")}</span></span>
-    <span class="memory-result-side">${chip(confidenceText(lesson.confidence))}<span>${esc(relTime(lesson.createdAt))}</span></span>
+    <span class="memory-result-side">${ownerChip(lesson)}${chip(confidenceText(lesson.confidence))}<span>${esc(relTime(lesson.createdAt))}</span></span>
   </button>`;
 }
 
@@ -1505,15 +1505,12 @@ function searchObservationHTML(obs) {
 function renderSearchResults() {
   const root = $("#memory-search-results");
   if (!root) return;
-  const page = $("#page-memory");
   if (!m.search.active) {
     root.hidden = true;
     root.innerHTML = "";
-    page?.classList.remove("memory-searching");
     return;
   }
   root.hidden = false;
-  page?.classList.add("memory-searching");
 
   if (m.search.loading) {
     root.innerHTML = `<div class="card">${loadingHTML("Searching agentmemory...")}</div>`;
@@ -1540,8 +1537,9 @@ function renderSearchResults() {
   const errorCount = Object.keys(errors).length;
   const allFailed = errorCount === 3 && total === 0;
   root.innerHTML = `<div class="memory-search-results-head">
-    <div><strong>Search results</strong><span>${total === 0 ? "Nothing matched" : `${numberText(total)} ${total === 1 ? "result" : "results"}`} for &ldquo;${esc(m.search.query)}&rdquo;</span></div>
+    <div><strong>Search results</strong><span>${total === 0 ? "Nothing matched" : `${numberText(total)} ${total === 1 ? "result" : "results"}`} for &ldquo;${esc(m.search.query)}&rdquo; · ${esc(snippet(scopeLabel(), 60))}</span></div>
     <div class="memory-search-results-actions">
+      <span class="memory-search-hint">↑↓ move · Enter open · Esc clear</span>
       ${allFailed ? retryButton('data-memory-retry="search"', "Retry search") : ""}
       <button class="btn btn-ghost btn-sm" data-memory-clear-search>Clear search</button>
     </div>
@@ -1617,7 +1615,6 @@ function clearSearch({ keepInput = false } = {}) {
     root.hidden = true;
     root.innerHTML = "";
   }
-  $("#page-memory")?.classList.remove("memory-searching");
   if (!keepInput) {
     const input = $("#memory-search");
     if (input) input.value = "";
@@ -2675,6 +2672,48 @@ function onMemoryGlobalKey(event) {
   }
 }
 
+/* ---------- search keyboard ---------- */
+
+function searchResultButtons() {
+  return $$("#memory-search-results .memory-result");
+}
+
+// Arrow navigation across result groups. Escape returns to the search field
+// instead of leaving the page.
+function moveSearchFocus(event) {
+  const results = searchResultButtons();
+  if (!results.length) return false;
+  const current = results.indexOf(document.activeElement);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    (results[current + 1] || results[0]).focus();
+    return true;
+  }
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    if (current <= 0) $("#memory-search")?.focus();
+    else results[current - 1].focus();
+    return true;
+  }
+  if (current >= 0 && event.key === "Home") {
+    event.preventDefault();
+    results[0].focus();
+    return true;
+  }
+  if (current >= 0 && event.key === "End") {
+    event.preventDefault();
+    results[results.length - 1].focus();
+    return true;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    clearSearch();
+    $("#memory-search")?.focus();
+    return true;
+  }
+  return false;
+}
+
 export function initMemoryPage() {
   if (m.bound) return;
   m.bound = true;
@@ -2688,8 +2727,11 @@ export function initMemoryPage() {
     if (event.key === "Escape") {
       event.preventDefault();
       clearSearch();
+      return;
     }
+    if (event.key === "ArrowDown") moveSearchFocus(event);
   });
+  $("#memory-search-results")?.addEventListener("keydown", moveSearchFocus);
   $("#memory-tabs")?.addEventListener("keydown", onTabKey);
   $("#memory-scope-custom")?.addEventListener("submit", onScopeCustomSubmit);
   $("#page-memory")?.addEventListener("click", onMemoryClick);

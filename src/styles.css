@@ -888,7 +888,6 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 
 .memory-view { display: none; }
 .memory-view.active { display: block; animation: pageIn .2s var(--ease); }
-#page-memory.memory-searching .memory-view { display: none !important; }
 .memory-search-results { margin-bottom: 18px; }
 .memory-search-results[hidden] { display: none; }
 .memory-search-results-head {
@@ -897,6 +896,8 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
 }
 .memory-search-results-head strong { display: block; font-size: var(--fs-lg); }
 .memory-search-results-head span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-sm); }
+.memory-search-hint { align-self: center; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.memory-result:focus-visible { border-color: var(--accent); }
 .memory-search-results-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .memory-search-groups { display: flex; flex-direction: column; gap: 12px; }
 .memory-search-group { padding-bottom: 12px; }
