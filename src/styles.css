@@ -1103,6 +1103,8 @@ code { font-family: var(--mono); font-size: .92em; color: var(--muted); backgrou
   font-family: var(--sans); transition: background .12s, border-color .12s;
 }
 .memory-row:hover { background: var(--bg-3); }
+.memory-row.memory-stack { border-style: dashed; border-color: var(--border-strong); }
+.memory-row-nested { margin-left: 18px; border-left: 2px solid var(--border-strong); border-radius: 0 9px 9px 0; }
 .memory-row.active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);

@@ -30,6 +30,7 @@ const m = {
   },
   lessons: {
     items: [], selected: null, q: "", sort: "newest", page: 1, limit: 25,
+    group: true, expanded: new Set(),
   },
   sessions: {
     items: [], selected: null, q: "", page: 1, limit: 25, nextCursor: null,
@@ -819,8 +820,9 @@ function pageSizeSelect(id, value) {
   return `<label class="memory-inline-label">Rows <select class="select select-sm memory-page-size" id="${id}" aria-label="Rows per page">${options}</select></label>`;
 }
 
-function paginationHTML(kind, page, pages, total, offset, count) {
-  const range = count > 0 ? `${numberText(offset + 1)}-${numberText(offset + count)} of ${numberText(total)}` : `0 of ${numberText(total)}`;
+function paginationHTML(kind, page, pages, total, offset, count, unit = "") {
+  const suffix = unit ? ` ${unit}` : "";
+  const range = count > 0 ? `${numberText(offset + 1)}-${numberText(offset + count)} of ${numberText(total)}${suffix}` : `0 of ${numberText(total)}${suffix}`;
   return `<div class="pagination memory-pagination">
     <span class="memory-range">showing ${range}</span>
     <button class="btn btn-ghost btn-sm" data-page-kind="${kind}" data-page-dir="prev"${page <= 1 ? " disabled" : ""}>Previous</button>
@@ -976,13 +978,69 @@ function sortedLessons() {
   });
 }
 
-function lessonRowHTML(lesson) {
+// Near-duplicate detection for lessons. Owner is part of the signature so two
+// projects never share a stack. IDs, UUIDs, numbers and bracketed owner
+// prefixes are removed before comparing: recovery points differ only there.
+function lessonSignature(lesson) {
+  const owner = scopeOwner(lesson);
+  const text = String(lesson.content ?? "")
+    .toLowerCase()
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\b(?:ses|mem|lsn|gn|obs|act|aut)_[a-z0-9]+\b/g, " ")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f-]{8,}\b/g, " ")
+    .replace(/\d+/g, " ")
+    .replace(/[^a-z ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+  return `${owner}|${text}`;
+}
+
+function lessonGroups(list) {
+  const groups = new Map();
+  for (const lesson of list) {
+    const signature = lessonSignature(lesson);
+    if (!groups.has(signature)) groups.set(signature, []);
+    groups.get(signature).push(lesson);
+  }
+  return [...groups.entries()].map(([signature, items]) => ({ signature, items }));
+}
+
+function currentLessonGroups() {
+  const all = sortedLessons();
+  return m.lessons.group
+    ? lessonGroups(all)
+    : all.map((lesson) => ({ signature: lessonSignature(lesson), items: [lesson] }));
+}
+
+function lessonRowHTML(lesson, nested = false) {
   const selected = m.lessons.selected === lesson.id;
-  return `<button class="memory-row${selected ? " active" : ""}" data-memory-lesson="${esc(lesson.id)}" data-row-key="${esc(lesson.id)}" aria-current="${selected ? "true" : "false"}">
+  return `<button class="memory-row${nested ? " memory-row-nested" : ""}${selected ? " active" : ""}" data-memory-lesson="${esc(lesson.id)}" data-row-key="${esc(lesson.id)}" aria-current="${selected ? "true" : "false"}">
     <span class="memory-row-top"><strong>${esc(snippet(lesson.content, 110))}</strong><span class="memory-row-age">${esc(relTime(lesson.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(snippet(lesson.context || lesson.project || "No context stored", 140))}</span>
     <span class="memory-row-meta">${ownerChip(lesson)}${chip(confidenceText(lesson.confidence))}${arr(lesson.tags).slice(0, 3).map((tag) => chip(`#${tag}`)).join("")}${lesson.reinforcements ? chip(`${lesson.reinforcements} reinforcements`) : ""}</span>
   </button>`;
+}
+
+// A stack is one row for a set of near-identical lessons. It never hides
+// anything: expanding renders every member with the normal row actions.
+function lessonStackHTML({ signature, items }) {
+  const first = items[0];
+  const expanded = m.lessons.expanded.has(signature)
+    || items.some((lesson) => lesson.id === m.lessons.selected);
+  const confidences = items.map((lesson) => Number(lesson.confidence)).filter((n) => Number.isFinite(n));
+  const min = confidences.length ? Math.min(...confidences) : NaN;
+  const max = confidences.length ? Math.max(...confidences) : NaN;
+  const confidence = Number.isFinite(min)
+    ? `confidence ${confidenceText(min)}${max !== min ? `-${confidenceText(max)}` : ""}`
+    : "confidence unknown";
+  const tags = [...new Set(items.flatMap((lesson) => arr(lesson.tags)))].slice(0, 3);
+  return `<button class="memory-row memory-stack" data-memory-lesson-stack="${esc(signature)}" aria-expanded="${expanded}">
+      <span class="memory-row-top"><strong>${esc(snippet(first.content, 110))}</strong><span class="memory-row-age">${esc(relTime(first.createdAt))}</span></span>
+      <span class="memory-row-snippet">${items.length} similar lessons${expanded ? " - expanded" : " - expand to see each"}</span>
+      <span class="memory-row-meta">${ownerChip(first)}${chip(`${items.length} in stack`, "chip-warn")}${chip(confidence)}${tags.map((tag) => chip(`#${tag}`)).join("")}</span>
+    </button>
+    ${expanded ? items.map((lesson) => lessonRowHTML(lesson, true)).join("") : ""}`;
 }
 
 function lessonDetailHTML(lesson) {
@@ -1031,12 +1089,13 @@ function renderLessons() {
   }
 
   const all = sortedLessons();
+  const groups = currentLessonGroups();
   const total = all.length;
-  const pages = Math.max(1, Math.ceil(total / m.lessons.limit));
+  const pages = Math.max(1, Math.ceil(groups.length / m.lessons.limit));
   const page = Math.min(Math.max(1, m.lessons.page), pages);
   m.lessons.page = page;
   const offset = (page - 1) * m.lessons.limit;
-  const items = all.slice(offset, offset + m.lessons.limit);
+  const pageGroups = groups.slice(offset, offset + m.lessons.limit);
   let selected = m.lessons.selected;
   if (selected && !all.some((lesson) => lesson.id === selected)) selected = null;
   if (!selected && all[0]) selected = all[0].id;
@@ -1046,11 +1105,16 @@ function renderLessons() {
   const toolbar = `<div class="memory-toolbar">
     <div class="memory-toolbar-left">
       ${chip(`${numberText(total)} ${total === 1 ? "lesson" : "lessons"}`)}
+      ${m.lessons.group ? chip(`${numberText(groups.length)} ${groups.length === 1 ? "stack" : "stacks"}`) : ""}
       <input class="memory-filter" id="memory-lessons-filter" type="search" value="${esc(m.lessons.q)}" placeholder="Filter lessons..." aria-label="Filter lessons" autocomplete="off" spellcheck="false" />
       <select class="select select-sm" id="memory-lessons-sort" aria-label="Sort lessons">
         <option value="newest"${m.lessons.sort === "newest" ? " selected" : ""}>Newest</option>
         <option value="confidence"${m.lessons.sort === "confidence" ? " selected" : ""}>Most confident</option>
       </select>
+      <div class="segmented memory-segmented" role="radiogroup" aria-label="Lesson grouping">
+        <button class="segment" role="radio" aria-checked="${m.lessons.group}" data-memory-lesson-group="true">Grouped</button>
+        <button class="segment" role="radio" aria-checked="${!m.lessons.group}" data-memory-lesson-group="false">Every lesson</button>
+      </div>
     </div>
     <div class="memory-toolbar-right">${pageSizeSelect("memory-lessons-page-size", m.lessons.limit)}</div>
   </div>`;
@@ -1069,10 +1133,10 @@ function renderLessons() {
 
   root.innerHTML = `${toolbar}${viewWarning("lessons")}
     <div class="memory-split">
-      <div class="memory-list card" id="memory-lessons-list" aria-label="Lessons">${items.map(lessonRowHTML).join("")}</div>
+      <div class="memory-list card" id="memory-lessons-list" aria-label="Lessons">${pageGroups.map((group) => group.items.length > 1 ? lessonStackHTML(group) : lessonRowHTML(group.items[0])).join("")}</div>
       <div class="memory-detail card">${lessonDetailHTML(detail)}</div>
     </div>
-    ${paginationHTML("lessons", page, pages, total, offset, items.length)}`;
+    ${paginationHTML("lessons", page, pages, groups.length, offset, pageGroups.length, m.lessons.group ? "stacks" : "lessons")}`;
 }
 
 /* ---------- sessions ---------- */
@@ -1907,7 +1971,9 @@ async function openLesson(id) {
   }
   m.lessons.q = "";
   m.lessons.sort = "newest";
-  const index = sortedLessons().findIndex((lesson) => lesson.id === id);
+  const groups = currentLessonGroups();
+  const index = groups.findIndex((group) => group.items.some((lesson) => lesson.id === id));
+  if (index >= 0 && m.lessons.group) m.lessons.expanded.add(groups[index].signature);
   m.lessons.page = index >= 0 ? Math.floor(index / m.lessons.limit) + 1 : 1;
   selectLesson(id);
 }
@@ -2167,7 +2233,7 @@ function movePage(kind, direction) {
     return;
   }
   if (kind === "lessons") {
-    const pages = Math.max(1, Math.ceil(sortedLessons().length / m.lessons.limit));
+    const pages = Math.max(1, Math.ceil(currentLessonGroups().length / m.lessons.limit));
     m.lessons.page = Math.min(Math.max(1, m.lessons.page + delta), pages);
     renderLessons();
     return;
@@ -2349,6 +2415,27 @@ function onMemoryClick(event) {
   const memory = target.closest("[data-memory-id]");
   if (memory) {
     selectMemory(memory.dataset.memoryId);
+    return;
+  }
+
+  const stack = target.closest("[data-memory-lesson-stack]");
+  if (stack) {
+    event.preventDefault();
+    const signature = stack.dataset.memoryLessonStack;
+    if (m.lessons.expanded.has(signature)) m.lessons.expanded.delete(signature);
+    else m.lessons.expanded.add(signature);
+    renderLessons();
+    return;
+  }
+
+  const groupToggle = target.closest("[data-memory-lesson-group]");
+  if (groupToggle) {
+    event.preventDefault();
+    const grouped = groupToggle.dataset.memoryLessonGroup === "true";
+    if (m.lessons.group === grouped) return;
+    m.lessons.group = grouped;
+    m.lessons.page = 1;
+    renderLessons();
     return;
   }
 
