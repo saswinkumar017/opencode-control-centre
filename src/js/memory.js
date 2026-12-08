@@ -135,6 +135,16 @@ function scopeOwner(record) {
   return normalizeProjectKey(record?.project) || "__legacy__";
 }
 
+// Owner classification for aggregate rows. Only meaningful in the all-records
+// view, where records from different owners are mixed together.
+function ownerChip(record) {
+  if (m.scope.mode !== "all") return "";
+  const owner = scopeOwner(record);
+  if (owner === "__global__") return chip("shared", "chip-global");
+  if (owner === "__legacy__") return chip("unattributed", "chip-legacy");
+  return `<span class="chip chip-owner" title="${esc(owner)}">${esc(snippet(owner, 34))}</span>`;
+}
+
 function readStoredScope() {
   try {
     const raw = localStorage.getItem(SCOPE_STORAGE_KEY);
@@ -362,33 +372,30 @@ function updateCount(key, value) {
 
 function renderTabCounts() {
   const counts = m.snapshot?.counts;
-  const badge = $("#badge-memory");
   const scoped = m.scope.mode !== "all";
   const set = (key, value) => {
     updateCount(key, value);
     const el = $(`[data-memory-count="${key}"]`);
     if (el) el.title = scoped ? "Count in the current scope" : "Store-wide count";
   };
-  if (!scoped) {
-    if (!counts) return;
+  if (scoped) {
+    // Scoped counts come from the loaded lists; the snapshot is store-wide.
+    set("memories", m.loaded.memories ? m.memories.total : null);
+    set("lessons", m.loaded.lessons ? m.lessons.items.length : null);
+    set("sessions", m.loaded.sessions ? m.sessions.items.length : null);
+    set("graphNodes", m.loaded.links ? m.links.total : null);
+  } else if (counts) {
     set("memories", counts.memories);
     set("lessons", counts.lessons);
     set("sessions", counts.sessions);
     set("graphNodes", counts.graphNodes);
-    if (badge) {
-      badge.textContent = counts.memories == null ? "-" : numberText(counts.memories);
-      badge.title = "Store-wide memory count";
-    }
-    return;
   }
-  // Scoped counts come from the loaded lists; the snapshot is store-wide.
-  set("memories", m.loaded.memories ? m.memories.total : null);
-  set("lessons", m.loaded.lessons ? m.lessons.items.length : null);
-  set("sessions", m.loaded.sessions ? m.sessions.items.length : null);
-  set("graphNodes", m.loaded.links ? m.links.total : null);
+  // The sidebar badge is navigation, not a scope readout: it stays
+  // store-wide so it cannot disagree with the Memory page's selector.
+  const badge = $("#badge-memory");
   if (badge) {
-    badge.textContent = m.loaded.memories ? numberText(m.memories.total) : "-";
-    badge.title = "Memory count in the current scope";
+    badge.textContent = counts ? numberText(counts.memories) : "-";
+    badge.title = "Store-wide memory count";
   }
 }
 
@@ -440,6 +447,21 @@ function renderScope() {
   if (note) {
     note.textContent = scopeNote();
     note.dataset.mode = m.scope.mode;
+  }
+  // The select is the picker; these two readouts keep the mode and the full
+  // owner visible even when a long path is truncated inside the select.
+  const mode = $("#memory-scope-mode");
+  const owner = $("#memory-scope-owner");
+  if (mode) {
+    const labels = { all: "Admin read", legacy: "Legacy", global: "Shared", project: "Project" };
+    mode.textContent = labels[m.scope.mode] ?? m.scope.mode;
+    mode.dataset.mode = m.scope.mode;
+  }
+  if (owner) {
+    const key = m.scope.mode === "project" ? m.scope.key : "";
+    owner.hidden = !key;
+    owner.textContent = key;
+    owner.title = key;
   }
   if (custom) custom.hidden = true;
   if (add) {
@@ -703,7 +725,7 @@ function renderOverview() {
           ${s.viewerSkipped ? chip("viewer skipped", "chip-warn") : ""}
         </div>
         <h3>${esc(report.headline || "agentmemory is connected.")}</h3>
-        <p>${numberText(counts.memories)} memories across ${numberText(counts.sessions)} sessions. Last checked ${esc(relTime(s.generatedAt || report.checkedAt))}.</p>
+        <p>${m.scope.mode === "all" ? "" : "Store-wide: "}${numberText(counts.memories)} memories across ${numberText(counts.sessions)} sessions. Last checked ${esc(relTime(s.generatedAt || report.checkedAt))}.</p>
       </div>
       <div class="memory-hero-side">
         ${meta("LLM", provider)}
@@ -715,6 +737,7 @@ function renderOverview() {
     ${emptyEverything ? `<div class="card memory-empty-callout">${emptyHTML("Nothing remembered yet", "Add a memory, or run an OpenCode session with agentmemory capturing. This workspace only reads what the local service already has.", canAddMemory() ? `<button class="btn btn-primary btn-sm" data-memory-add>${icon("plus", 14)} Add memory</button>` : "")}</div>` : ""}
 
     <div class="memory-counts">${memoryCard}${lessonCard}${sessionCard}${observationCard}${linkCard}</div>
+    ${m.scope.mode === "all" ? "" : `<p class="memory-counts-note">${icon("info", 13)}<span>These totals are store-wide. Tabs and lists show the current scope: ${esc(scopeLabel())}.</span></p>`}
 
     <div class="memory-overview-grid">
       <div class="card">
@@ -803,7 +826,7 @@ function memoryRowHTML(mem) {
   return `<button class="memory-row${selected ? " active" : ""}" data-memory-id="${esc(mem.id)}" data-row-key="${esc(mem.id)}" aria-current="${selected ? "true" : "false"}">
     <span class="memory-row-top"><strong>${esc(titleOf(mem))}</strong><span class="memory-row-age">${esc(relTime(mem.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(snippet(mem.content, 170))}</span>
-    <span class="memory-row-meta">${chip(mem.type || "fact")}${superseded ? chip("superseded", "chip-warn") : ""}${arr(mem.concepts).length ? chip(`${arr(mem.concepts).length} concepts`) : ""}${arr(mem.files).length ? chip(`${arr(mem.files).length} files`) : ""}</span>
+    <span class="memory-row-meta">${ownerChip(mem)}${chip(mem.type || "fact")}${superseded ? chip("superseded", "chip-warn") : ""}${arr(mem.concepts).length ? chip(`${arr(mem.concepts).length} concepts`) : ""}${arr(mem.files).length ? chip(`${arr(mem.files).length} files`) : ""}</span>
   </button>`;
 }
 
@@ -937,7 +960,7 @@ function lessonRowHTML(lesson) {
   return `<button class="memory-row${selected ? " active" : ""}" data-memory-lesson="${esc(lesson.id)}" data-row-key="${esc(lesson.id)}" aria-current="${selected ? "true" : "false"}">
     <span class="memory-row-top"><strong>${esc(snippet(lesson.content, 110))}</strong><span class="memory-row-age">${esc(relTime(lesson.createdAt))}</span></span>
     <span class="memory-row-snippet">${esc(snippet(lesson.context || lesson.project || "No context stored", 140))}</span>
-    <span class="memory-row-meta">${chip(confidenceText(lesson.confidence))}${arr(lesson.tags).slice(0, 3).map((tag) => chip(`#${tag}`)).join("")}${lesson.reinforcements ? chip(`${lesson.reinforcements} reinforcements`) : ""}</span>
+    <span class="memory-row-meta">${ownerChip(lesson)}${chip(confidenceText(lesson.confidence))}${arr(lesson.tags).slice(0, 3).map((tag) => chip(`#${tag}`)).join("")}${lesson.reinforcements ? chip(`${lesson.reinforcements} reinforcements`) : ""}</span>
   </button>`;
 }
 
@@ -1050,7 +1073,7 @@ function sessionRowHTML(session) {
   return `<button class="memory-row${selected ? " active" : ""}" data-memory-session="${esc(session.id)}" data-row-key="${esc(session.id)}" aria-current="${selected ? "true" : "false"}">
     <span class="memory-row-top"><strong>${esc(label)}</strong><span class="memory-row-age">${esc(relTime(session.startedAt))}</span></span>
     <span class="memory-row-snippet">${esc(session.summary?.narrative ? snippet(session.summary.narrative, 150) : session.cwd || session.id)}</span>
-    <span class="memory-row-meta">${statusChip(session.status)}${chip(`${numberText(session.observationCount)} obs`)}${session.project ? chip(snippet(session.project, 38)) : ""}</span>
+    <span class="memory-row-meta">${ownerChip(session)}${statusChip(session.status)}${chip(`${numberText(session.observationCount)} obs`)}${session.project ? chip(snippet(session.project, 38)) : ""}</span>
   </button>`;
 }
 
