@@ -1399,13 +1399,14 @@ function renderVersionCards() {
 
   grid.innerHTML = state.versions.map((v) => {
     const pct = v.mcp_total > 0 ? Math.round((v.mcp_enabled / v.mcp_total) * 100) : 0;
-    const skillPct = Math.min(100, (v.skills_local + v.skills_shared) * 2);
     const ver = /^v/i.test(v.version) ? v.version : `v${v.version}`;
-    const status = v.config_error
-      ? `<span class="dot dot-err"></span> unreadable`
+    // "Healthy" would imply a health check. This page only knows whether the
+    // config file exists and can be read, so say exactly that.
+    const configState = v.config_error
+      ? `<span class="dot dot-err" aria-hidden="true"></span> config unreadable`
       : v.has_config
-        ? `<span class="dot dot-ok"></span> ${esc(ver)} · healthy`
-        : `<span class="dot dot-warn"></span> ${esc(ver)} · no config`;
+        ? `<span class="dot dot-ok" aria-hidden="true"></span> config readable`
+        : `<span class="dot dot-warn" aria-hidden="true"></span> no config file`;
     const initials = (v.id.replace(/^opencode[-_.]?/i, "").slice(0, 3) || "oc").toUpperCase();
     return `
     <article class="version-card ${v.is_default ? "is-default" : ""}" style="--vc:${vColor(v.id)}">
@@ -1416,7 +1417,7 @@ function renderVersionCards() {
             <span class="vc-name-text" title="${esc(v.id)}">${esc(v.name)}</span>
             <button class="vc-name-edit" data-rename="${esc(v.id)}" title="Rename display name" aria-label="Rename ${esc(v.id)}">${icon("edit", 12)}</button>
           </div>
-          <div class="vc-status">${status}</div>
+          <div class="vc-status"><span class="vc-version">${esc(ver)}</span>${configState}</div>
         </div>
         <button class="vc-default-btn ${v.is_default ? "is-default" : ""}" data-set-default="${esc(v.id)}" title="${v.is_default ? "Release default" : "Set as default"}" aria-pressed="${v.is_default}">${icon(v.is_default ? "starFilled" : "star", 12)}<span>${v.is_default ? "Default" : "Set default"}</span></button>
       </div>
@@ -1424,22 +1425,25 @@ function renderVersionCards() {
       <div class="vc-meta">
         <div class="vc-meta-row">
           <span class="vc-meta-label">${icon("terminal", 12)} Binary</span>
-          <span class="vc-meta-value" title="${esc(v.binary)}">${esc(v.binary)}</span>
+          <span class="vc-meta-value">${esc(v.binary)}</span>
           <button class="mini-link" data-copy="${esc(v.binary)}" title="Copy path">${icon("copy", 12)}<span>copy</span></button>
         </div>
         <div class="vc-meta-row">
           <span class="vc-meta-label">${icon("fileCode", 12)} Config</span>
-          <span class="vc-meta-value" title="${esc(v.config_file)}">${esc(v.config_file)}</span>
-          <button class="mini-link" data-open-config-file="${esc(v.id)}" title="Open config file">${icon("external", 12)}<span>open</span></button>
+          <span class="vc-meta-value">${esc(v.config_file)}</span>
+          <span class="vc-meta-links">
+            <button class="mini-link" data-open-config-file="${esc(v.id)}" title="Open config file">${icon("external", 12)}<span>open</span></button>
+            <button class="mini-link" data-copy="${esc(v.config_file)}" title="Copy path">${icon("copy", 12)}<span>copy</span></button>
+          </span>
         </div>
         <div class="vc-meta-row">
-          <span class="vc-meta-label">${icon("home", 12)} Shim</span>
-          <span class="vc-meta-value">${v.wrapper ? "isolated" : "system"}</span>
+          <span class="vc-meta-label">${icon("home", 12)} Config set</span>
+          <span class="vc-meta-value">${v.wrapper ? "Own config folder (isolated)" : "System-wide user config"}</span>
           <span class="vc-meta-spacer" aria-hidden="true"></span>
         </div>
         <div class="vc-meta-row">
-          <span class="vc-meta-label">${icon("zap", 12)} Args</span>
-          <span class="vc-meta-value" title="${esc(state.launchArgs[v.id] ?? "")}">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "None"}</span>
+          <span class="vc-meta-label">${icon("zap", 12)} Launch args</span>
+          <span class="vc-meta-value">${state.launchArgs[v.id] ? esc(state.launchArgs[v.id]) : "None"}</span>
           <button class="mini-link" data-edit-args="${esc(v.id)}" title="Default arguments">${icon("edit", 12)}<span>edit</span></button>
         </div>
       </div>
@@ -1447,13 +1451,12 @@ function renderVersionCards() {
       <div class="vc-bars">
         <div class="vc-bar-row">
           <span class="vc-bar-label">${icon("server", 12)} MCP</span>
-          <div class="vc-bar"><div class="vc-bar-fill" style="width:${pct}%"></div></div>
-          <span class="vc-bar-value">${v.mcp_enabled}/${v.mcp_total} on</span>
+          <div class="vc-bar" aria-hidden="true"><div class="vc-bar-fill" style="width:${pct}%"></div></div>
+          <span class="vc-bar-value">${v.mcp_enabled} of ${v.mcp_total} on</span>
         </div>
-        <div class="vc-bar-row">
+        <div class="vc-bar-row vc-count-row">
           <span class="vc-bar-label">${icon("package", 12)} Skills</span>
-          <div class="vc-bar"><div class="vc-bar-fill" style="width:${skillPct}%"></div></div>
-          <span class="vc-bar-value">${v.skills_local} local · ${v.skills_shared} shared</span>
+          <span class="vc-bar-value vc-count-value">${v.skills_local} local · ${v.skills_shared} shared</span>
         </div>
       </div>
 
