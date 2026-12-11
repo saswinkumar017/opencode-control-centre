@@ -234,13 +234,14 @@ Reuse the existing backend contract. In addition, define for this feature:
 
 Define the surfaces:
 
-- the project row badge in the Agents page;
-- the project detail header and memory panel;
+- the project entry in the Memory page: badge, link state, and memory panel;
+- the Agents page: a read-only status badge and a deep link into Memory, with
+  no second control surface;
 - the link dialog: project path, derived key, override, preview of the block,
   and what will change;
 - the block status: current, update available, modified, missing;
-- actions: link, update block, remove block, unlink, open memory scoped;
-- what memory operations are available here versus in the Memory page;
+- actions: link, update block, remove block, unlink, open memory scoped, all
+  from the Memory page;
 - keyboard, focus, screen-reader labels, light/dark/accent, narrow/wide;
 - empty, offline, unauthorized, and malformed-block states.
 
@@ -248,10 +249,10 @@ Define the surfaces:
 
 ### 6.1 Shared project registry
 
-Implement one registry used by the Agents page, project detail, and Memory
-scope. Do not create two lists that can disagree. Extend the existing store
-schema with defaults and backward-compatible deserialization; do not break
-existing `store.json` files.
+Implement one registry used by the Memory page, project detail, and the Agents
+page's status badge. Do not create two lists that can disagree. Extend the
+existing store schema with defaults and backward-compatible deserialization; do
+not break existing `store.json` files.
 
 ### 6.2 Rust commands
 
@@ -276,17 +277,19 @@ discovered agentmemory guidance and must be versioned.
 
 ### 6.4 UI
 
-Integrate into the existing Agents page rather than inventing a parallel page.
-Use existing components, tokens, dialogs, and toast patterns. Show a preview
-diff before any write. Make "linked" and "not linked" visually distinct without
-relying on color alone.
+Project-level control lives in the Memory page. Integrate there rather than
+inventing a parallel page, and reuse existing components, tokens, dialogs, and
+toast patterns. The Agents page may surface a read-only badge and a deep link,
+but it must not own a competing control set. Show a preview diff before any
+write. Make "linked" and "not linked" visually distinct without relying on
+color alone.
 
 ### 6.5 Memory page
 
-The Memory page remains the aggregate workspace. Linking should add a truthful
-project entry to the scope selector and a way to navigate from a project to its
-scoped view. Do not duplicate the whole Memory UI inside the Agents page; reuse
-the existing module or a scoped subset.
+The Memory page is the control surface, not only the aggregate workspace. The
+project entry, link state, block status, and actions belong here next to the
+scope selector and the scoped view. Do not duplicate the whole Memory UI inside
+the Agents page; the Agents page points here.
 
 ### 6.6 Failure handling
 
@@ -343,7 +346,7 @@ A “works” claim needs output.
 
 A reviewer must be able to verify:
 
-1. Linking a project is explicit, reversible, and visible in the Agents page.
+1. Linking a project is explicit, reversible, and visible in the Memory page.
 2. The project `AGENTS.md` receives a managed block that is accurate,
    idempotent, versioned, previewed, and removable without touching user text.
 3. The block names only real tools and real behavior discovered from the

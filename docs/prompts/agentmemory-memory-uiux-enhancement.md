@@ -248,6 +248,11 @@ entry.
 Do not hide the distinction between "All records (admin)", "Global", and
 "Unattributed". They are different datasets, not synonyms.
 
+Project-level controls (create project, link/unlink agentmemory, managed
+AGENTS.md block status) belong on this page. If they currently live only on the
+Agents page, test bringing them here and leaving Agents with a read-only status
+badge and deep link.
+
 ### 6.2 Classification in the aggregate view
 
 In the All-records view, records from different owners are currently mixed in
