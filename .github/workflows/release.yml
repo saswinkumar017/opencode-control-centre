@@ -77,7 +77,7 @@ jobs:
           "Installer: $sanitized" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
 
       - name: Publish draft GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: OpenCode Control Centre ${{ github.ref_name }}
