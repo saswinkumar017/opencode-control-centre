@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
 ### Added
 
 - **Create MCP servers from a GitHub link**: the Add MCP dialog accepts a
@@ -42,6 +44,19 @@ All notable changes to this project are documented here. The format follows
   below.
 - **UX review**: `docs/UX-REVIEW.md` documents 29 findings focused on the
   launch path; every finding is fixed (see the resolution log in that file).
+- **Memory workspace overhaul**: the Memory page is now attention-first
+  (problems, capture backlog and unattributed/shared totals lead the Overview,
+  with one merged "Recently changed" list instead of four mini-lists), scope is
+  a persistent mode bar with a mode chip and full owner readout, aggregate rows
+  and search results carry owner chips (`shared`, `unattributed`, or the
+  project key), near-duplicate lessons collapse into expandable stacks, search
+  results keep the active tab visible with full keyboard navigation, and list
+  rows use roving tabindex with focus restored after re-renders. At narrow
+  widths the split becomes list → detail instead of two scrolling panes.
+- **Project links to agentmemory**: a project managed on the AGENTS.md page can
+  be explicitly linked to agentmemory with a managed, versioned block in its
+  `AGENTS.md` (previewed diff, backup before writing, removable without
+  touching user text). Unlinking never deletes memory.
 
 ### Changed
 
@@ -107,6 +122,12 @@ All notable changes to this project are documented here. The format follows
   height instead of being stretched to match their neighbour.
 - The MCP matrix now re-renders after a toggle so restored/removed cells update
   immediately.
+- **Installations honesty pass**: the card status now says exactly what is
+  known (`config readable`, `no config file`, `config unreadable`) instead of
+  "healthy"; the decorative skills bar (2% per skill, capped) is replaced by a
+  count, while the MCP bar shows the real enabled/total ratio; paths wrap and
+  offer copy; metadata meets an 11px floor; and jargon rows read "Config set"
+  and "Launch args".
 
 ### Fixed
 
@@ -116,6 +137,10 @@ All notable changes to this project are documented here. The format follows
   (`cmd /c` re-quoting), which showed a command error instead of the version on
   the Installations page. Version strings already prefixed with `v` are no
   longer shown as `vv…`.
+- The Memory sidebar badge could disagree with the active scope (it showed the
+  scoped count while the page showed store-wide totals); it now always shows
+  the store-wide count, and scoped totals are labelled as store-wide where
+  they appear.
 
 ## [1.2.0] - 2026-11-08
 

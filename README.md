@@ -48,7 +48,7 @@ OpenCode Control Centre solves that:
 | --- | --- |
 | **Dashboard** | Launcher: frequent folders, recent sessions and pinned projects, each opening straight into an installation, plus live stats |
 | **Projects** | Lazy hierarchical tree over every added index root — every folder row launches directly (▶ default, ▾ pick an installation) or pins to the Dashboard — plus indexed fuzzy search across file and folder names, in-tree AGENTS.md editing, new folder, reveal/copy actions, root management |
-| **Installations** | Auto-detected cards with a version/config status line, binary, config file, shim, launch arguments, MCP/skill usage bars and bottom-aligned actions; default selection, rename, raw JSON editor with Format/Validate/Wrap |
+| **Installations** | Auto-detected cards with version and exact config status, binary/config paths with copy, launch arguments, MCP coverage and skill counts; default selection, rename, raw JSON editor with Format/Validate/Wrap |
 | **Models** | The model catalog of a chosen installation, read from `opencode models` itself — provider, context window, max output, cost and status, filterable by provider and text, with a **Refresh** button that re-reads the catalog from models.dev |
 | **AGENTS.md** | Global instruction files per installation and project-level files for any folder; create, edit, template, delete (recoverable) and browse automatic backups |
 | **Health** | Config validity, shared config homes, missing shared skill folders, local skills without `SKILL.md`, missing roots, stale index, MCP drift, AGENTS.md size and backup usage — each finding has a direct action, and the report can be copied |
@@ -63,6 +63,22 @@ OpenCode Control Centre solves that:
 
 Screenshots are intentionally not checked in yet. Run the app and take a look —
 the UI adapts to both themes and six accents.
+
+## Install (Windows)
+
+1. Download the latest `OpenCode Control Centre_<version>_x64-setup.exe` from
+   the [Releases page](https://github.com/saswinkumar017/opencode-control-centre/releases).
+2. Run it. The installer is **not code-signed**, so SmartScreen may warn —
+   click **More info → Run anyway**. Verify the download against the attached
+   `SHA256SUMS.txt` (`Get-FileHash .\OpenCode*setup.exe -Algorithm SHA256`).
+3. Launch it from the Start menu. Per-user install, no admin rights needed.
+   Requirements: Windows 10 (1809+) or 11 x64, plus the WebView2 runtime
+   (the installer fetches it if missing; current Windows installs include it).
+
+Works with zero OpenCode installations — the first run guides you. Updates are
+manual: run the new installer over the old one; your data in
+`%APPDATA%\opencode-control-centre` is preserved. Uninstall from
+Settings → Apps; that folder is kept unless you delete it yourself.
 
 ## Quick start
 
