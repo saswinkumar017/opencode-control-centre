@@ -49,6 +49,13 @@ jobs:
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
+      - name: Remap cargo registry paths in the release binary
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          "RUSTFLAGS=--remap-path-prefix=$cargoHome=/cargo" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+          Write-Host "Remapping $cargoHome for reproducible binaries"
+
       - name: Build NSIS installer
         run: npx tauri build
 
