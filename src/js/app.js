@@ -3327,6 +3327,109 @@ async function resolveSkillLink(parsed) {
   return { owner, repo, refUsed, sha, subpath, entries, candidates: visible, hiddenInternal, skillHint };
 }
 
+function skillFolderSlug(name) {
+  const slug = String(name ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[.-]+|[.-]+$/g, "")
+    .slice(0, 64)
+    .replace(/[.-]+$/g, "");
+  return slug;
+}
+
+function skillSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const SKILL_BINARY_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "ico", "pdf", "zip", "gz", "tgz", "tar", "exe", "dll", "so", "dylib", "woff", "woff2", "ttf", "otf", "mp3", "mp4", "mov", "bin", "dat"]);
+
+function skillPathProblems(relPath) {
+  const problems = [];
+  if (relPath.length > SKILL_LINK_LIMITS.pathLen) problems.push(`path longer than ${SKILL_LINK_LIMITS.pathLen} chars`);
+  const segments = relPath.split("/");
+  if (segments.length > SKILL_LINK_LIMITS.depth) problems.push(`deeper than ${SKILL_LINK_LIMITS.depth} levels`);
+  const reserved = new Set(["CON", "PRN", "AUX", "NUL", ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === "..") problems.push("empty, '.' or '..' segment");
+    else if (/^[a-z]:$/i.test(seg)) problems.push("drive-letter segment");
+    else if (seg.endsWith(".") || seg.endsWith(" ")) problems.push(`"${seg}" ends with a dot or space`);
+    else if (reserved.has(seg.split(".")[0].toUpperCase())) problems.push(`"${seg}" is a reserved Windows name`);
+  }
+  return problems;
+}
+
+// Build the exact on-disk file set for one candidate from the repo tree that
+// resolve already fetched. Nothing is downloaded here except SKILL.md text.
+function buildSkillPreview(resolved, candidate) {
+  const prefix = candidate.dir ? `${candidate.dir}/` : "";
+  const files = [];
+  for (const e of resolved.entries) {
+    if (e.type === "tree") continue;
+    if (prefix && !e.path.startsWith(prefix)) continue;
+    const relPath = prefix ? e.path.slice(prefix.length) : e.path;
+    if (!relPath) continue;
+    const ext = relPath.split(".").pop()?.toLowerCase() ?? "";
+    files.push({
+      path: e.path,
+      relPath,
+      size: Number(e.size) || 0,
+      executable: e.mode === "100755",
+      binary: SKILL_BINARY_EXTS.has(ext),
+      submodule: e.type === "commit",
+    });
+  }
+  files.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  const installable = files.filter((f) => !f.submodule);
+  const totalBytes = installable.reduce((sum, f) => sum + f.size, 0);
+  const problems = [];
+  if (!installable.some((f) => f.relPath === "SKILL.md")) problems.push("no SKILL.md at the skill root");
+  if (installable.length > SKILL_LINK_LIMITS.files) problems.push(`${installable.length} files (limit ${SKILL_LINK_LIMITS.files})`);
+  if (totalBytes > SKILL_LINK_LIMITS.total) problems.push(`total ${skillSize(totalBytes)} exceeds the ${skillSize(SKILL_LINK_LIMITS.total)} limit`);
+  for (const f of installable) {
+    if (f.size > SKILL_LINK_LIMITS.perFile) problems.push(`${f.relPath} is ${skillSize(f.size)} (limit ${skillSize(SKILL_LINK_LIMITS.perFile)} per file)`);
+    for (const p of skillPathProblems(f.relPath)) problems.push(`${f.relPath}: ${p}`);
+    if (problems.length > 40) break;
+  }
+  const installName = skillFolderSlug(candidate.folder);
+  if (!installName) problems.push("folder name cannot be made installable");
+  return { files, totalBytes, problems, installName, renamed: installName !== candidate.folder };
+}
+
+async function renderSkillPreview() {
+  const host = $("#skilllink-preview");
+  if (!host || !skillLinkState) return;
+  const { resolved, selectedDir } = skillLinkState;
+  const candidate = resolved.candidates.find((c) => c.dir === selectedDir) || resolved.candidates[0];
+  if (!candidate) { host.innerHTML = ""; return; }
+  const preview = buildSkillPreview(resolved, candidate);
+  skillLinkState.preview = preview;
+  skillLinkState.selectedDir = candidate.dir;
+  let mdText = "";
+  try {
+    mdText = await fetchText(`https://raw.githubusercontent.com/${resolved.owner}/${resolved.repo}/${resolved.sha}/${candidate.path}`);
+  } catch { mdText = ""; }
+  if (!skillLinkState || skillLinkState.selectedDir !== candidate.dir) return; // selection changed mid-fetch
+  const mdLines = mdText.split(/\r?\n/);
+  const mdShown = mdLines.slice(0, 120).join("\n");
+  const mdNote = mdLines.length > 120 ? `\n… ${mdLines.length - 120} more lines (the full file installs as-is)` : "";
+  const fileRows = preview.files.map((f) => `<div class="skilllink-file"><span title="${esc(f.path)}">${esc(f.relPath)}</span><span class="sz">${f.submodule ? '<span class="chip chip-warn">submodule — skipped</span>' : `${esc(skillSize(f.size))}${f.binary ? ' · <span class="chip">binary</span>' : ""}${f.executable ? ' · <span class="chip chip-warn">executable</span>' : ""}`}</span></div>`).join("");
+  const problemHTML = preview.problems.length
+    ? `<div class="vc-error" style="margin-top:10px">${icon("alert", 14)}<span><strong>Cannot install as-is:</strong><br>${preview.problems.slice(0, 6).map((p) => `${esc(p)}`).join("<br>")}${preview.problems.length > 6 ? `<br>… and ${preview.problems.length - 6} more` : ""}</span></div>`
+    : "";
+  host.innerHTML = `
+    <div class="skilllink-preview-head">
+      <strong>Preview — ${esc(candidate.frontmatterName || candidate.folder)}</strong>
+      <span class="setting-hint">${preview.files.filter((f) => !f.submodule).length} files · ${esc(skillSize(preview.totalBytes))} total · commit ${esc(resolved.sha.slice(0, 7))}${preview.renamed ? ` · installs as “${esc(preview.installName)}” (folder renamed for safety)` : ""}</span>
+    </div>
+    <div class="skilllink-files">${fileRows || '<p class="setting-hint">No files.</p>'}</div>
+    <p class="setting-hint">Plus <code>.occ-source.json</code> (provenance, added by Control Centre). Executable and binary files are copied as data — never run.</p>
+    ${mdText ? `<pre class="skill-preview">${esc(mdShown + mdNote)}</pre>` : `<p class="setting-hint">Could not read SKILL.md for preview.</p>`}
+    ${problemHTML}`;
+}
+
 function openInstallSkillLinkModal() {
   skillLinkState = null;
   openModal({
@@ -3378,11 +3481,13 @@ function openInstallSkillLinkModal() {
             </span>
           </label>`).join("")}
         </div>
-        <p class="setting-hint">Preview and install are the next step of this flow.</p>`;
+        <div id="skilllink-preview"></div>`;
       status.textContent = "";
       $$('input[name="skilllink-candidate"]').forEach((r) => r.addEventListener("change", () => {
         if (skillLinkState) skillLinkState.selectedDir = r.value;
+        void renderSkillPreview();
       }));
+      void renderSkillPreview();
     } catch (err) {
       status.innerHTML = `<span class="vc-error">${icon("alert", 14)}<span>${esc(String(err?.message ?? err))}</span></span>`;
     } finally {
