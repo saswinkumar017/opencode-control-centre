@@ -2742,6 +2742,7 @@ function wireSkillsPage() {
   $("#skill-filter").addEventListener("input", renderSkillsMatrix);
   $("#btn-create-skill").addEventListener("click", openCreateSkillModal);
   $("#btn-import-skill").addEventListener("click", openImportSkillModal);
+  $("#btn-install-skill-link")?.addEventListener("click", openInstallSkillLinkModal);
 }
 
 function skillCellHTML(row, versionId) {
@@ -3004,6 +3005,393 @@ async function openImportSkillModal() {
     ],
   });
   wireTargetPicker("importskill");
+}
+
+/* ═══════════════ install skill from a GitHub link ═══════════════
+   The paste is parsed as data only — never executed. Transport uses the
+   webview fetch paths the CSP already allows (api.github.com and
+   raw.githubusercontent.com); Rust verifies and writes on install. */
+
+const SKILL_LINK_LIMITS = { files: 200, perFile: 5 * 1024 * 1024, total: 25 * 1024 * 1024, pathLen: 240, depth: 8 };
+let skillLinkState = null;
+
+const skillSnippet = (value, max = 180) => {
+  const s = String(value ?? "").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 3)}…` : s;
+};
+
+const skillChip = (text) => `<span class="chip">${esc(text)}</span>`;
+
+function tokenizeSkillPaste(text) {
+  const tokens = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let started = false;
+  const reject = (ch) => { throw new Error(`That looks like shell syntax ("${ch}"). Paste only the npx command or the link — it is parsed, never executed.`); };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      else current += ch;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\" && i + 1 < text.length) { current += text[++i]; continue; }
+      if (ch === '"') inDouble = false;
+      else if (ch === "$" || ch === "`") reject(ch);
+      else current += ch;
+      continue;
+    }
+    if (ch === "'") { inSingle = true; started = true; continue; }
+    if (ch === '"') { inDouble = true; started = true; continue; }
+    if (/\s/.test(ch)) {
+      if (started || current) { tokens.push(current); current = ""; started = false; }
+      continue;
+    }
+    if (ch === "#" && !started && !current) break; // shell comment: ignore the rest
+    if (";|&<>$`".includes(ch)) reject(ch);
+    current += ch;
+    started = true;
+  }
+  if (inSingle || inDouble) throw new Error("Unterminated quote in the pasted command. Check the closing quote.");
+  if (started || current) tokens.push(current);
+  return tokens;
+}
+
+function parseSkillPaste(raw) {
+  let text = String(raw ?? "").trim();
+  if (!text) throw new Error("Paste a GitHub link or an `npx skills add …` command first.");
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length > 1) throw new Error("Paste a single command or link on one line.");
+  text = lines[0];
+  text = text.replace(/^\$\s+/, "").replace(/^>\s+/, "");
+  if (text.length >= 2 && ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'")))) {
+    text = text.slice(1, -1).trim();
+  }
+  const tokens = tokenizeSkillPaste(text);
+  const lower = tokens.map((t) => t.toLowerCase());
+  const prefixes = [
+    ["npx", "-y", "skills", "add"], ["npx", "--yes", "skills", "add"],
+    ["npx", "skills", "add"], ["pnpm", "dlx", "skills", "add"],
+    ["bunx", "skills", "add"], ["yarn", "dlx", "skills", "add"], ["skills", "add"],
+  ];
+  let rest = tokens;
+  const prefix = prefixes.find((p) => p.every((t, i) => lower[i] === t));
+  if (prefix) rest = tokens.slice(prefix.length);
+  else if (["npx", "pnpm", "bunx", "yarn", "skills"].includes(lower[0])) {
+    throw new Error("Expected an `npx skills add <source>` command or a GitHub link.");
+  }
+
+  const skills = [];
+  const excludes = [];
+  const notes = [];
+  let source = null;
+  let allSkills = false;
+  const takeValue = (flag, inline) => {
+    if (inline != null && inline !== "") return inline;
+    const next = rest[++i];
+    if (next == null || next.startsWith("-")) throw new Error(`"${flag}" needs a value after it.`);
+    return next;
+  };
+  const takeValues = (flag, inline) => {
+    const values = [takeValue(flag, inline)];
+    while (i + 1 < rest.length && !rest[i + 1].startsWith("-")) values.push(rest[++i]);
+    return values;
+  };
+  let i = 0;
+  for (; i < rest.length; i++) {
+    const tok = rest[i];
+    if (tok.startsWith("-") && tok !== "-") {
+      const eq = tok.indexOf("=");
+      const flag = eq > 0 ? tok.slice(0, eq) : tok;
+      const inline = eq > 0 ? tok.slice(eq + 1) : null;
+      if (flag === "--skill" || flag === "-s") skills.push(takeValue(flag, inline));
+      else if (flag === "--agent" || flag === "-a") { takeValues(flag, inline); notes.push("Agent flags were ignored — pick installations below instead."); }
+      else if (flag === "--exclude") excludes.push(...takeValues(flag, inline));
+      else if (flag === "--all") allSkills = true;
+      else if (flag === "--list" || flag === "-l") notes.push("Preview first is how this installer always works.");
+      else if (["-g", "--global", "-y", "--yes", "--copy", "-q", "--quiet", "--bypass-audit", "--gitignore", "--no-gitignore", "--full-depth"].includes(flag)) { /* accepted, no effect here */ }
+      else if (flag === "--rename") throw new Error("--rename is not supported by this installer yet. Install first, then rename the folder in Explorer if you must.");
+      else throw new Error(`Unsupported flag "${flag}". This installer reads the source and skill names only.`);
+      continue;
+    }
+    if (source === null) source = tok;
+    else throw new Error(`Expected one source, but found a second one ("${tok}").`);
+  }
+  if (!source) throw new Error("The command has no source. Add a repository after `npx skills add` (e.g. owner/repo).");
+
+  let owner = null;
+  let repo = null;
+  let atValue = null;
+  let refSegments = [];
+  let subpath = "";
+  let blobMode = false;
+  const ssh = source.match(/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/i);
+  if (ssh) {
+    [owner, repo] = [ssh[1], ssh[2]];
+    notes.push("SSH form read as a public HTTPS repository.");
+  } else if (/^https?:\/\//i.test(source)) {
+    let url;
+    try { url = new URL(source); } catch { throw new Error("That URL could not be read. Paste https://github.com/owner/repo."); }
+    if (!["github.com", "www.github.com"].includes(url.hostname.toLowerCase())) {
+      throw new Error(`Only github.com repositories are supported here (got ${url.hostname}).`);
+    }
+    const parts = url.pathname.split("/").filter(Boolean);
+    if (parts.length < 2) throw new Error("That GitHub URL needs an owner and a repository.");
+    [owner] = parts;
+    let repoSeg = parts[1];
+    const at = repoSeg.lastIndexOf("@");
+    if (at > 0) { atValue = repoSeg.slice(at + 1) || null; repoSeg = repoSeg.slice(0, at); }
+    repo = repoSeg.replace(/\.git$/i, "");
+    const tail = parts.slice(2);
+    if (tail[0] === "tree") refSegments = tail.slice(1);
+    else if (tail[0] === "blob") { blobMode = true; refSegments = tail.slice(1); }
+    else if (tail.length) subpath = tail.join("/");
+  } else {
+    const m = source.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:@(.+))?$/);
+    if (!m) throw new Error("Could not read a GitHub repository from that. Paste https://github.com/owner/repo or owner/repo.");
+    owner = m[1];
+    repo = m[2];
+    atValue = m[3] ?? null;
+  }
+  if (!/^[A-Za-z0-9_.-]+$/.test(owner) || !/^[A-Za-z0-9_.-]+$/.test(repo) || owner === "." || repo === ".") {
+    throw new Error("That does not look like a GitHub owner/repo pair.");
+  }
+  return { owner, repo, atValue, refSegments, subpath, blobMode, skills, excludes, allSkills, notes, sourceRaw: source };
+}
+
+function skillGlobMatch(pattern, value) {
+  if (!pattern || !value) return false;
+  const rx = new RegExp(`^${String(pattern).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i");
+  return rx.test(value);
+}
+
+function parseSkillFrontmatter(text) {
+  const out = { name: "", description: "", internal: false };
+  const match = String(text ?? "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return out;
+  const fm = match[1];
+  const name = fm.match(/^name:\s*(.+?)\s*$/m);
+  const desc = fm.match(/^description:\s*(.+?)\s*$/m);
+  if (name) out.name = name[1].replace(/^["']|["']$/g, "").trim();
+  if (desc) out.description = desc[1].replace(/^["']|["']$/g, "").trim();
+  out.internal = /^\s*internal:\s*(true|"true"|'true'|"1"|'1'|1)\s*$/im.test(fm);
+  return out;
+}
+
+async function ghApiJson(url, context) {
+  let res;
+  try {
+    res = await fetch(url, { headers: { Accept: "application/vnd.github+json" } });
+  } catch {
+    throw new Error("Could not reach api.github.com. Check your connection, then try again.");
+  }
+  if (res.status === 404) {
+    throw new Error(context === "repo"
+      ? "Repository not found. It may be private, renamed, or deleted — this installer supports public repositories only."
+      : "That ref was not found in the repository (check the branch or tag name).");
+  }
+  if (res.status === 403 || res.status === 429) {
+    const body = await res.text().catch(() => "");
+    if (/rate limit/i.test(body) || res.headers.get("x-ratelimit-remaining") === "0") {
+      throw new Error("GitHub API rate limit reached (unauthenticated: 60 requests/hour). Wait a few minutes, then try again. File downloads themselves are not counted.");
+    }
+    throw new Error(`GitHub request failed (403). ${skillSnippet(body, 160)}`);
+  }
+  if (!res.ok) throw new Error(`GitHub request failed (${res.status}).`);
+  return res.json();
+}
+
+async function resolveSkillLink(parsed) {
+  const { owner, repo } = parsed;
+  const repoMeta = await ghApiJson(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, "repo");
+  const defaultBranch = repoMeta.default_branch || "main";
+  const commitFor = (ref) => ghApiJson(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(ref)}`, "ref");
+
+  let sha = null;
+  let refUsed = null;
+  let subpath = parsed.subpath || "";
+  let skillHint = null;
+  const fromRest = (rest) => {
+    if (parsed.blobMode) {
+      const segs = rest ? rest.split("/") : [];
+      subpath = segs.length && /^skill\.md$/i.test(segs[segs.length - 1]) ? segs.slice(0, -1).join("/") : rest;
+    } else subpath = rest;
+  };
+  if (parsed.refSegments.length) {
+    let lastErr = null;
+    for (let k = parsed.refSegments.length; k >= 1; k--) {
+      const ref = parsed.refSegments.slice(0, k).join("/");
+      try {
+        const commit = await commitFor(ref);
+        sha = commit.sha;
+        refUsed = ref;
+        fromRest(parsed.refSegments.slice(k).join("/"));
+        break;
+      } catch (err) { lastErr = err; }
+    }
+    if (!sha) throw lastErr ?? new Error("Could not resolve that ref.");
+  } else if (parsed.atValue) {
+    try {
+      const commit = await commitFor(parsed.atValue);
+      sha = commit.sha;
+      refUsed = parsed.atValue;
+    } catch {
+      skillHint = parsed.atValue;
+      const commit = await commitFor(defaultBranch);
+      sha = commit.sha;
+      refUsed = defaultBranch;
+    }
+  } else {
+    const commit = await commitFor(defaultBranch);
+    sha = commit.sha;
+    refUsed = defaultBranch;
+  }
+
+  const tree = await ghApiJson(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${sha}?recursive=1`, "tree");
+  if (tree.truncated) {
+    throw new Error("This repository is too large to list through the GitHub API. Paste a subpath link instead, e.g. https://github.com/owner/repo/tree/main/skills/my-skill.");
+  }
+  const entries = Array.isArray(tree.tree) ? tree.tree : [];
+
+  const containers = ["skills", ".agents/skills", ".claude/skills"];
+  const shJson = entries.find((e) => e.path === "skills.sh.json" && e.type === "blob");
+  if (shJson && !subpath) {
+    try {
+      const raw = await fetchText(`https://raw.githubusercontent.com/${owner}/${repo}/${sha}/skills.sh.json`);
+      const doc = JSON.parse(raw.slice(0, 65536));
+      for (const p of Array.isArray(doc?.paths) ? doc.paths : []) {
+        if (typeof p === "string" && p.startsWith("./")) {
+          const c = p.slice(2).replace(/\/$/, "");
+          if (c && c !== "." && !containers.includes(c)) containers.push(c);
+        }
+      }
+    } catch { /* custom paths are best-effort */ }
+  }
+
+  const skillDirs = entries
+    .filter((e) => e.type === "blob" && (e.path === "SKILL.md" || e.path.endsWith("/SKILL.md")))
+    .map((e) => (e.path === "SKILL.md" ? "" : e.path.slice(0, -"/SKILL.md".length)));
+  const explicit = Boolean(parsed.refSegments.length || parsed.blobMode || parsed.subpath);
+  const inContainer = (dir) => {
+    if (dir === "") return true;
+    return containers.some((c) => {
+      if (!dir.startsWith(`${c}/`)) return false;
+      return dir.slice(c.length + 1).split("/").length <= 2;
+    });
+  };
+  let dirs;
+  if (subpath) dirs = skillDirs.filter((d) => d === subpath);
+  else if (explicit) dirs = skillDirs.filter((d) => d === "");
+  else {
+    dirs = skillDirs.filter(inContainer);
+    if (!dirs.length) dirs = skillDirs.filter((d) => d.split("/").filter(Boolean).length <= 3);
+  }
+  dirs = [...new Set(dirs)].sort();
+  if (dirs.length > 100) throw new Error(`This repository has too many skills to list (${dirs.length}). Pin a subpath link or a --skill name.`);
+  if (!dirs.length) {
+    throw new Error(subpath
+      ? `No SKILL.md found at "${subpath}/SKILL.md" in ${owner}/${repo} at ${refUsed}. Check the path.`
+      : `No SKILL.md found in ${owner}/${repo}. This repository does not look like a skills repository.`);
+  }
+
+  const fetched = await Promise.all(dirs.map(async (dir) => {
+    const folder = dir ? dir.split("/").pop() : repo;
+    const path = dir ? `${dir}/SKILL.md` : "SKILL.md";
+    let fm = { name: "", description: "", internal: false };
+    let fetchFailed = false;
+    try {
+      fm = parseSkillFrontmatter(await fetchText(`https://raw.githubusercontent.com/${owner}/${repo}/${sha}/${path}`));
+    } catch { fetchFailed = true; }
+    return { dir, folder, path, frontmatterName: fm.name, description: fm.description, internal: fm.internal, fetchFailed };
+  }));
+
+  let visible = fetched.filter((c) => !c.internal);
+  const hiddenInternal = fetched.length - visible.length;
+  const wanted = [...parsed.skills];
+  if (skillHint && !wanted.includes(skillHint)) wanted.push(skillHint);
+  if (parsed.allSkills) { /* keep all visible */ }
+  else if (wanted.length) {
+    const matched = visible.filter((c) => wanted.some((p) => skillGlobMatch(p, c.folder) || skillGlobMatch(p, c.frontmatterName)));
+    if (!matched.length) {
+      const names = visible.slice(0, 8).map((c) => c.frontmatterName || c.folder).join(", ");
+      throw new Error(`No skill matching "${wanted.join(", ")}" in ${owner}/${repo}. Available: ${names}${visible.length > 8 ? "…" : ""}.`);
+    }
+    visible = matched;
+  }
+  if (parsed.excludes.length) {
+    visible = visible.filter((c) => !parsed.excludes.some((p) => skillGlobMatch(p, c.folder) || skillGlobMatch(p, c.frontmatterName)));
+    if (!visible.length) throw new Error("Every matching skill was excluded by --exclude.");
+  }
+  return { owner, repo, refUsed, sha, subpath, entries, candidates: visible, hiddenInternal, skillHint };
+}
+
+function openInstallSkillLinkModal() {
+  skillLinkState = null;
+  openModal({
+    title: "Install skill from GitHub link",
+    wide: true,
+    bodyHTML: `
+      <div class="field">
+        <label for="skilllink-input">Paste a GitHub link or an <code>npx skills add</code> command</label>
+        <input id="skilllink-input" type="text" spellcheck="false" autocomplete="off" placeholder="npx skills add owner/repo --skill my-skill" />
+        <span class="setting-hint">Parsed only — nothing is executed. Public github.com repositories only.</span>
+      </div>
+      <div class="skilllink-actions"><button class="btn btn-ghost btn-sm" id="skilllink-resolve">Resolve</button></div>
+      <div id="skilllink-status" class="setting-hint" role="status"></div>
+      <div id="skilllink-results"></div>`,
+    actions: [{ label: "Close", kind: "ghost" }],
+  });
+  const run = async () => {
+    const status = $("#skilllink-status");
+    const results = $("#skilllink-results");
+    const btn = $("#skilllink-resolve");
+    if (!status || !results) return;
+    if (btn) btn.disabled = true;
+    status.textContent = "Reading the paste…";
+    results.innerHTML = "";
+    try {
+      const parsed = parseSkillPaste($("#skilllink-input")?.value ?? "");
+      status.textContent = `Resolving ${parsed.owner}/${parsed.repo}…`;
+      const resolved = await resolveSkillLink(parsed);
+      skillLinkState = { parsed, resolved, selectedDir: resolved.candidates[0]?.dir ?? null };
+      const chips = [
+        skillChip(`${resolved.owner}/${resolved.repo}`),
+        skillChip(`ref ${resolved.refUsed}`),
+        skillChip(`commit ${resolved.sha.slice(0, 7)}`),
+        skillChip(`${resolved.candidates.length} skill${resolved.candidates.length === 1 ? "" : "s"}`),
+        ...(resolved.subpath ? [skillChip(`path ${resolved.subpath}`)] : []),
+        ...(parsed.notes.map((n) => skillChip(n))),
+      ].join("");
+      const hidden = resolved.hiddenInternal ? `<p class="setting-hint">${resolved.hiddenInternal} internal skill${resolved.hiddenInternal === 1 ? "" : "s"} hidden (marked internal upstream).</p>` : "";
+      results.innerHTML = `<div class="skilllink-summary">${chips}</div>${hidden}
+        <div class="skilllink-candidates" role="radiogroup" aria-label="Skills in this repository">
+        ${resolved.candidates.map((c, i) => `
+          <label class="skill-candidate">
+            <input type="radio" name="skilllink-candidate" value="${esc(c.dir)}" ${i === 0 ? "checked" : ""} />
+            <span>
+              <strong>${esc(c.frontmatterName || c.folder)}</strong>
+              <span class="cand-path">${esc(c.dir)}${c.folder !== (c.frontmatterName || "") ? ` · folder ${esc(c.folder)}` : ""}</span>
+              ${c.description ? `<div class="cand-desc">${esc(skillSnippet(c.description, 180))}</div>` : ""}
+              ${c.fetchFailed ? `<div class="cand-desc">Could not read its SKILL.md preview.</div>` : ""}
+            </span>
+          </label>`).join("")}
+        </div>
+        <p class="setting-hint">Preview and install are the next step of this flow.</p>`;
+      status.textContent = "";
+      $$('input[name="skilllink-candidate"]').forEach((r) => r.addEventListener("change", () => {
+        if (skillLinkState) skillLinkState.selectedDir = r.value;
+      }));
+    } catch (err) {
+      status.innerHTML = `<span class="vc-error">${icon("alert", 14)}<span>${esc(String(err?.message ?? err))}</span></span>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+  $("#skilllink-resolve")?.addEventListener("click", run);
+  $("#skilllink-input")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } });
+  setTimeout(() => $("#skilllink-input")?.focus(), 30);
 }
 
 /* ═══════════════ editor helpers (format / validate / wrap) ═══════════════ */
@@ -3369,6 +3757,7 @@ function paletteActions() {
     { kind: "action", title: "Add MCP server", desc: "Choose exactly which installations receive it", icon: "plus", group: "Actions", run: () => openAddMcpModal() },
     { kind: "action", title: "Create skill", desc: "Scaffold SKILL.md in the installations you pick", icon: "zap", group: "Actions", run: () => openCreateSkillModal() },
     { kind: "action", title: "Import skill folder", desc: "Copy an existing skill into selected installations", icon: "package", group: "Actions", run: () => openImportSkillModal() },
+    { kind: "action", title: "Install skill from GitHub link", desc: "Paste a link or an npx skills add command, preview, then install", icon: "link", group: "Actions", run: () => openInstallSkillLinkModal() },
     { kind: "action", title: "Open shared skills folder", desc: "Reveal the linked skills directory in Explorer", icon: "folder", group: "Files", run: () => api.openSharedSkillsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
     { kind: "action", title: "Open backups folder", desc: "Browse timestamped config backups", icon: "file", group: "Files", run: () => api.openBackupsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
     { kind: "action", title: "Open AGENTS.md backups", desc: "Browse saved instruction-file versions", icon: "file", group: "Files", run: () => api.openAgentsBackupsDir().catch((err) => toast(String(err?.message ?? err), "error")) },
