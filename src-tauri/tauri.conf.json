@@ -45,7 +45,7 @@
     "licenseFile": "../LICENSE",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "template": "nsis/installer.nsi" }
     }
   }
 }
