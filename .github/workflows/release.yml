@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
@@ -13,12 +14,90 @@ concurrency:
 
 jobs:
   release:
-    name: Build installer and publish draft release
+    name: Build and publish release assets
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Validate release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $sha = $env:GITHUB_SHA
+          $isTag = $env:GITHUB_REF_TYPE -eq "tag"
+
+          function Read-CargoPackageVersion {
+            $lines = Get-Content "src-tauri/Cargo.toml"
+            $inPackage = $false
+            foreach ($line in $lines) {
+              if ($line -match '^\s*\[([^\]]+)\]\s*$') { $inPackage = ($Matches[1] -eq 'package'); continue }
+              if ($inPackage -and $line -match '^\s*version\s*=\s*"([^"]+)"\s*$') { return $Matches[1] }
+            }
+            throw "Could not read [package] version from src-tauri/Cargo.toml"
+          }
+
+          $packageVersion = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          $packageLockText = Get-Content "package-lock.json" -Raw
+          $packageLockMatch = [regex]::Match($packageLockText, '(?m)^  "version":\s*"([^"]+)"')
+          $packageLockRootMatch = [regex]::Match(
+            $packageLockText,
+            '(?ms)^  "packages": \{\s*"": \{\s*"name":\s*"[^"]+",\s*"version":\s*"([^"]+)"'
+          )
+          if (-not $packageLockMatch.Success -or -not $packageLockRootMatch.Success) {
+            throw "Could not read package-lock.json root versions"
+          }
+          $tauriVersion = (Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $cargoVersion = Read-CargoPackageVersion
+          $lockMatch = [regex]::Match(
+            (Get-Content "src-tauri/Cargo.lock" -Raw),
+            '(?m)^name = "opencode-control-centre"\r?\nversion = "([^"]+)"'
+          )
+          if (-not $lockMatch.Success) { throw "Could not read opencode-control-centre version from src-tauri/Cargo.lock" }
+          $lockVersion = $lockMatch.Groups[1].Value
+
+          $versions = [ordered]@{
+            "package.json" = $packageVersion
+            "package-lock.json" = $packageLockMatch.Groups[1].Value
+            "package-lock.json packages[root]" = $packageLockRootMatch.Groups[1].Value
+            "src-tauri/Cargo.toml" = $cargoVersion
+            "src-tauri/Cargo.lock" = $lockVersion
+            "src-tauri/tauri.conf.json" = $tauriVersion
+          }
+
+          if ($isTag) {
+            if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+              throw "Stable tag must be vX.Y.Z without a prerelease suffix: $tag"
+            }
+            $version = $Matches[1]
+            foreach ($entry in $versions.GetEnumerator()) {
+              if ($entry.Value -ne $version) { throw "$($entry.Key) version $($entry.Value) does not match tag $tag (expected $version)" }
+            }
+            $notes = "docs/releases/$tag.md"
+            if (-not (Test-Path -LiteralPath $notes)) { throw "Missing release notes file: $notes" }
+            $changelogPattern = '(?m)^## \[' + [regex]::Escape($version) + '\] - \d{4}-\d{2}-\d{2}\s*$'
+            if (-not ((Get-Content "CHANGELOG.md" -Raw) -match $changelogPattern)) {
+              throw "CHANGELOG.md has no dated section for $version"
+            }
+            $channel = "stable"
+            $devTag = ""
+          } else {
+            if ($env:GITHUB_REF -ne "refs/heads/main") { throw "Development releases only run from main, got $($env:GITHUB_REF)" }
+            $version = $packageVersion
+            if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "App version must be a stable X.Y.Z value for updater compatibility, got $version" }
+            foreach ($entry in $versions.GetEnumerator()) {
+              if ($entry.Value -ne $version) { throw "$($entry.Key) version $($entry.Value) does not match package.json version $version" }
+            }
+            $channel = "dev"
+            $devTag = "dev-$($sha.Substring(0, 7))"
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "channel=$channel" -Encoding ascii
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding ascii
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "dev_tag=$devTag" -Encoding ascii
+          Write-Host "Channel: $channel | Version: $version | Ref: $tag"
 
       - name: Install Rust (pinned by rust-toolchain.toml)
         uses: dtolnay/rust-toolchain@stable
@@ -59,14 +138,36 @@ jobs:
           "RUSTFLAGS=--remap-path-prefix=$cargoHome=/cargo" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
           Write-Host "Remapping $cargoHome for reproducible binaries"
 
-      - name: Build NSIS installer
-        run: npx tauri build
+      - name: Build unsigned development NSIS installer
+        if: steps.meta.outputs.channel == 'dev'
+        shell: pwsh
+        run: npx tauri build --no-sign
 
-      - name: Compute SHA256 checksums
+      - name: Build signed stable NSIS installer
+        if: steps.meta.outputs.channel == 'stable'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw "TAURI_SIGNING_PRIVATE_KEY repository secret is missing or empty"
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+            throw "TAURI_SIGNING_PRIVATE_KEY_PASSWORD repository secret is missing or empty"
+          }
+          npx tauri build
+
+      - name: Prepare development release assets
+        if: steps.meta.outputs.channel == 'dev'
         shell: pwsh
         run: |
-          $exe = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
-          if (-not $exe) { throw "NSIS installer not found under src-tauri/target/release/bundle/nsis" }
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $exe = Get-ChildItem "$nsisDir/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found under $nsisDir" }
+          if (Get-ChildItem "$nsisDir/*.exe.sig" -ErrorAction SilentlyContinue) {
+            throw "Unsigned development build unexpectedly produced an updater signature"
+          }
           # GitHub sanitizes spaces in asset names to dots; publish under that
           # exact name so SHA256SUMS.txt matches the downloaded file.
           $sanitized = $exe.Name -replace ' ', '.'
@@ -74,9 +175,82 @@ jobs:
           $hash = (Get-FileHash (Join-Path $PWD $sanitized) -Algorithm SHA256).Hash.ToLower()
           "$hash  $sanitized" | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
-          "Installer: $sanitized" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+          "Installer: $sanitized (unsigned development build)" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+
+      - name: Prepare stable release assets
+        if: steps.meta.outputs.channel == 'stable'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $exe = Get-ChildItem "$nsisDir/*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found under $nsisDir" }
+          $sig = Get-ChildItem "$nsisDir/*.exe.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sig) { throw "Updater signature not found under $nsisDir" }
+
+          $sanitized = $exe.Name -replace ' ', '.'
+          Copy-Item $exe.FullName (Join-Path $PWD $sanitized) -Force
+          $sigAssetName = "$sanitized.sig"
+          Copy-Item $sig.FullName (Join-Path $PWD $sigAssetName) -Force
+
+          $signature = ([System.IO.File]::ReadAllText($sig.FullName)).Trim()
+          if (-not $signature) { throw "Updater signature file is empty" }
+          if ($signature -match '\s') { throw "Updater signature must be a single base64 token" }
+
+          $notes = ([System.IO.File]::ReadAllText((Join-Path $PWD "docs/releases/$tag.md"))).Trim()
+          $pubDate = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $url = "https://github.com/saswinkumar017/opencode-control-centre/releases/download/$tag/$sanitized"
+          $manifest = [ordered]@{
+            version = $env:RELEASE_VERSION
+            notes = $notes
+            pub_date = $pubDate
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $signature
+                url = $url
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText((Join-Path $PWD "latest.json"), $manifest, [System.Text.UTF8Encoding]::new($false))
+
+          $parsed = Get-Content "latest.json" -Raw | ConvertFrom-Json
+          if ($parsed.version -ne $env:RELEASE_VERSION) { throw "latest.json version mismatch" }
+          if (-not $parsed.platforms.'windows-x86_64'.signature -or -not $parsed.platforms.'windows-x86_64'.url) {
+            throw "latest.json is missing windows-x86_64 platform data"
+          }
+
+          $files = @("latest.json", $sanitized, $sigAssetName)
+          $lines = foreach ($name in $files) {
+            $hash = (Get-FileHash (Join-Path $PWD $name) -Algorithm SHA256).Hash.ToLower()
+            "$hash  $name"
+          }
+          $lines | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          "Stable release: $tag | Installer: $sanitized" | Out-File -Append -Encoding ascii $env:GITHUB_STEP_SUMMARY
+
+      - name: Publish development Pre-release
+        if: steps.meta.outputs.channel == 'dev'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.dev_tag }}
+          target_commitish: ${{ github.sha }}
+          name: OpenCode Control Centre ${{ steps.meta.outputs.dev_tag }}
+          body: |
+            Automated development build from `main` (`${{ github.sha }}`), version ${{ steps.meta.outputs.version }}.
+
+            This is an **unsigned Pre-release** for testing. The stable updater ignores Pre-releases; it only uses published stable releases. Download the installer below and verify it against SHA256SUMS.txt.
+          draft: false
+          prerelease: true
+          make_latest: "false"
+          fail_on_unmatched_files: true
+          files: |
+            ./*.exe
+            SHA256SUMS.txt
 
       - name: Publish draft GitHub Release
+        if: steps.meta.outputs.channel == 'stable'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
@@ -84,6 +258,9 @@ jobs:
           body_path: docs/releases/${{ github.ref_name }}.md
           draft: true
           prerelease: false
+          fail_on_unmatched_files: true
           files: |
             ./*.exe
+            ./*.exe.sig
+            latest.json
             SHA256SUMS.txt

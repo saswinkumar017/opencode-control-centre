@@ -131,6 +131,12 @@ export const api = {
   createShortcut: (version_id, folder) => invoke("create_shortcut", { versionId: version_id, folder }),
   exportSettings: () => invoke("export_settings"),
   openSharedSkillsDir: () => invoke("open_shared_skills_dir"),
+
+  updaterState: () => invoke("updater_state"),
+  checkForUpdates: () => invoke("check_for_updates"),
+  downloadUpdate: () => invoke("download_update"),
+  installUpdate: () => invoke("install_update"),
+  openUpdateRelease: () => invoke("open_update_release"),
 };
 
 export const pickFolder = (title) =>

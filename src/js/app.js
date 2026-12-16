@@ -33,6 +33,7 @@ const state = {
   agents: [],
   projectLinks: [],
   appInfo: null,
+  updater: { snapshot: null, busy: false, transient: null },
   results: [],
   searchSel: -1,
   loading: false,
@@ -130,6 +131,7 @@ async function refreshAll() {
       state.appInfo = await api.appInfo().catch(() => null);
       renderAbout();
     }
+    await refreshUpdaterState();
   } catch (err) {
     toast(`Failed to load: ${err?.message ?? err}`, "error");
   } finally {
@@ -3781,6 +3783,19 @@ function wireSettingsPage() {
   window.matchMedia?.("(prefers-color-scheme: light)").addEventListener("change", () => {
     if (state.settings?.theme === "system") applyAppearance("system", state.settings.accent);
   });
+
+  $("#btn-check-updates").addEventListener("click", checkAndUpdate);
+  $("#btn-open-update-release").addEventListener("click", () => {
+    api.openUpdateRelease().catch(() => toast("Could not open the releases page", "error"));
+  });
+  onAppEvent("updater-progress", (event) => {
+    const ui = state.updater;
+    if (!ui.busy || ui.transient !== "downloading") return;
+    const progress = event?.payload;
+    if (!progress || !ui.snapshot) return;
+    ui.snapshot = { ...ui.snapshot, phase: "downloading", progress };
+    renderUpdater();
+  });
 }
 
 function renderSettings() {
@@ -3932,6 +3947,153 @@ function renderAbout() {
   if (store) {
     store.textContent = state.appInfo.store_path;
     store.title = state.appInfo.store_path;
+  }
+}
+
+async function refreshUpdaterState() {
+  try {
+    const snap = await api.updaterState();
+    if (!state.updater.busy && !state.updater.transient) state.updater.snapshot = snap;
+  } catch {
+    // Keep the local status line; a failed state read must never look like an update result.
+  }
+  renderUpdater();
+}
+
+function updaterTime(ms) {
+  return ms ? formatTime(Math.floor(ms / 1000)) : "";
+}
+
+function updaterBytes(n) {
+  if (!Number.isFinite(n) || n <= 0) return "0 MB";
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+function renderUpdater() {
+  const status = $("#updater-status");
+  if (!status) return;
+  const ui = state.updater;
+  const snap = ui.snapshot;
+  const phase = ui.transient ?? snap?.phase ?? "idle";
+  const version = snap?.currentVersion || state.appInfo?.version || "-";
+  const current = $("#updater-current");
+  if (current) current.textContent = `v${version} / stable channel`;
+
+  const button = $("#btn-check-updates");
+  const label = $("#btn-check-updates-label");
+  const busy = ui.busy || ["checking", "downloading", "installing"].includes(phase);
+  if (button) button.disabled = busy;
+  if (label) {
+    if (phase === "checking") label.textContent = "Checking...";
+    else if (phase === "downloading" || phase === "ready") label.textContent = "Updating...";
+    else if (phase === "installing") label.textContent = "Installing...";
+    else label.textContent = "Check for updates";
+  }
+
+  const update = snap?.update;
+  const notes = update?.notes ? String(update.notes).trim() : "";
+  const notesEl = $("#updater-notes");
+  if (notesEl) {
+    notesEl.hidden = !notes;
+    notesEl.textContent = notes.length > 600 ? `${notes.slice(0, 600).trimEnd()}...` : notes;
+  }
+  const releaseBtn = $("#btn-open-update-release");
+  if (releaseBtn) releaseBtn.textContent = update ? "Open release page" : "Open releases page";
+
+  const progressEl = $("#updater-progress");
+  const bar = $("#updater-progress-bar");
+  const showProgress = phase === "downloading" || phase === "ready" || phase === "installing";
+  if (progressEl) progressEl.hidden = !showProgress;
+  const p = snap?.progress;
+  const total = p?.totalBytes ?? 0;
+  const downloaded = p?.downloadedBytes ?? 0;
+  const pct = total > 0
+    ? Math.min(100, Math.round((downloaded / total) * 100))
+    : (phase === "ready" || phase === "installing" ? 100 : 0);
+  if (bar) bar.style.width = `${pct}%`;
+
+  let cls = "";
+  let html = `${icon("info", 14)}<span>Checks the latest stable release when you click the button. Nothing downloads or restarts without it.</span>`;
+  if (phase === "checking") {
+    html = `${icon("refresh", 14)}<span>Checking the latest stable release...</span>`;
+  } else if (phase === "available") {
+    html = `${icon("download", 14)}<span>Update v${esc(update?.version ?? "")} found. Starting download...</span>`;
+  } else if (phase === "downloading") {
+    const amount = total > 0
+      ? `${pct}% of ${updaterBytes(total)}`
+      : updaterBytes(downloaded);
+    html = `${icon("download", 14)}<span>Downloading v${esc(update?.version ?? "")} (${esc(amount)}). The signature is verified before installing.</span>`;
+  } else if (phase === "ready" || phase === "installing") {
+    html = `${icon("refresh", 14)}<span>Update v${esc(update?.version ?? "")} verified. Starting the installer and restarting...</span>`;
+  } else if (phase === "up_to_date") {
+    cls = "ok";
+    const checked = updaterTime(snap?.checkedAt);
+    html = `${icon("checkCircle", 14)}<span>Up to date: v${esc(snap?.currentVersion ?? version)} is the latest stable release${checked ? ` (checked ${esc(checked)})` : ""}.</span>`;
+  } else if (phase === "error") {
+    cls = "err";
+    const message = snap?.error?.message || "The update check failed before anything was downloaded or installed.";
+    const next = snap?.error?.nextStep
+      ? `<span class="updater-next">Next step: ${esc(snap.error.nextStep)}</span>`
+      : "";
+    html = `${icon("alert", 14)}<span><strong>${esc(message)}</strong>${next}</span>`;
+  }
+  status.className = cls ? `updater-status ${cls}` : "updater-status";
+  status.innerHTML = html;
+}
+
+async function checkAndUpdate() {
+  const ui = state.updater;
+  if (ui.busy) return;
+  ui.busy = true;
+  ui.transient = "checking";
+  renderUpdater();
+  try {
+    let snap = await api.checkForUpdates();
+    ui.transient = null;
+    ui.snapshot = snap;
+    renderUpdater();
+    if (snap?.phase === "available") {
+      ui.transient = "downloading";
+      renderUpdater();
+      snap = await api.downloadUpdate();
+      ui.transient = null;
+      ui.snapshot = snap;
+      renderUpdater();
+      if (snap?.phase === "ready") {
+        ui.transient = "installing";
+        renderUpdater();
+        snap = await api.installUpdate();
+        ui.transient = null;
+        ui.snapshot = snap;
+        renderUpdater();
+      }
+    }
+    if (snap?.phase === "up_to_date") {
+      toast(`Up to date: v${snap.currentVersion}`, "ok");
+    } else if (snap?.phase === "error") {
+      toast(snap.error?.message ?? "Update failed", "error");
+    }
+  } catch {
+    const previous = ui.snapshot ?? { currentVersion: state.appInfo?.version ?? "-", channel: "stable" };
+    ui.snapshot = {
+      ...previous,
+      phase: "error",
+      checkedAt: null,
+      update: null,
+      progress: null,
+      error: {
+        code: "updater_unavailable",
+        message: "The updater did not respond, so nothing was downloaded or installed.",
+        nextStep: "Try again. If it keeps failing, restart the app or download the installer from the releases page.",
+      },
+    };
+    toast("Update check failed", "error");
+  } finally {
+    ui.busy = false;
+    ui.transient = null;
+    renderUpdater();
   }
 }
 

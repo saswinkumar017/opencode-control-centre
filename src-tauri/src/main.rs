@@ -10,6 +10,7 @@ mod memory;
 mod models;
 mod project_link;
 mod store;
+mod updater;
 mod workspace;
 
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WindowEvent};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use updater::{check_for_updates, download_update, install_update, open_update_release, updater_state, UpdaterState};
 
 const SHORTCUT_LABEL: &str = "Ctrl+Shift+Space";
 
@@ -1046,6 +1048,7 @@ fn main() {
             toggle_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -1056,6 +1059,7 @@ fn main() {
                 .build(),
         )
         .manage(state)
+        .manage(UpdaterState::default())
         .setup(move |app| {
             if shortcut_enabled {
                 let _ = app.global_shortcut().register(shortcut());
@@ -1218,6 +1222,11 @@ fn main() {
             memory::memory_remember,
             memory::memory_forget,
             memory::memory_lesson_forget,
+            updater_state,
+            check_for_updates,
+            download_update,
+            install_update,
+            open_update_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenCode Control Centre");

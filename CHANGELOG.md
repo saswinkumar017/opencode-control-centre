@@ -6,6 +6,48 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
+### Added
+
+- **One-click stable updates**: Settings → Updates adds a single **Check for
+  updates** button. Clicking it checks the latest published stable GitHub
+  Release; if a newer stable version exists, that same click downloads the
+  installer, verifies its Tauri minisign signature, installs it and relaunches
+  the app. If already current it shows **Up to date**; failures show the cause
+  and a next step and never claim up to date. Nothing checks at startup or in
+  the background, and nothing downloads, installs or restarts without the
+  click. Prereleases are refused, downgrades are refused, and equal versions
+  report up to date without reinstalling.
+- **Signed stable release pipeline and unsigned development Pre-releases**:
+  `.github/workflows/release.yml` now builds a signed stable tag `vX.Y.Z` (only
+  when the tag matches `package.json`, `Cargo.toml`, `Cargo.lock` and
+  `tauri.conf.json` and release notes exist) into a **draft** release with the
+  installer, `.sig`, `latest.json` and `SHA256SUMS.txt`; publishing stays
+  manual. Every push to `main` publishes an unsigned development Pre-release
+  with the installer and `SHA256SUMS.txt`. The stable updater ignores
+  Pre-releases.
+- Release notes in the Updates card are rendered as truncated plain text with a
+  release page link, never HTML.
+
+### Changed
+
+- Release notes and README explain that **v1.3.0 has no built-in updater and
+  requires a one-time manual install of v1.4.0**; later stable versions can use
+  the in-app updater button.
+- The updater path is isolated from local data: downloaded bytes stay in memory
+  until the Tauri minisign signature verifies, and the NSIS update mode
+  replaces only app binaries, leaving `store.json`, backups, indexes, pins and
+  agentmemory data untouched.
+
+### Security
+
+- Update downloads require HTTPS GitHub release-download URLs and fail closed
+  on missing or invalid signatures and timestamp/version mismatches. The public
+  key is committed in `tauri.conf.json`; the private key and password live only
+  in GitHub repository secrets. CSP, `currentUser` install mode, capabilities
+  and the custom NSIS template are unchanged.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added
