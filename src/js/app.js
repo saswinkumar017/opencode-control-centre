@@ -1,6 +1,6 @@
 import { api, onAppEvent, pickFolder } from "./api.js";
 import {
-  $, $$, esc, icon, toast, openModal, confirmDialog,
+  $, $$, esc, icon, toast, openModal, closeModal, confirmDialog,
   timeAgo, formatTime, basename, truncateMiddle, copyText,
 } from "./ui.js";
 import { initMemoryPage, showMemoryPage, focusProjectScope, refreshScopeOptions } from "./memory.js";
@@ -3480,6 +3480,7 @@ async function installSkillLink() {
     } else {
       status.innerHTML = `<span class="memory-ok-note">${icon("checkCircle", 16)}<span>Installed “${esc(preview.installName)}” into ${esc(installedNames.join(", "))} at commit ${esc(resolved.sha.slice(0, 7))}.</span></span>`;
       toast(`Skill “${preview.installName}” installed`, "ok");
+      closeModal();
     }
   } catch (err) {
     showError(String(err?.message ?? err));
