@@ -232,7 +232,7 @@ jobs:
 
       - name: Publish development Pre-release
         if: steps.meta.outputs.channel == 'dev'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.dev_tag }}
           target_commitish: ${{ github.sha }}
@@ -251,7 +251,7 @@ jobs:
 
       - name: Publish draft GitHub Release
         if: steps.meta.outputs.channel == 'stable'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: OpenCode Control Centre ${{ github.ref_name }}
