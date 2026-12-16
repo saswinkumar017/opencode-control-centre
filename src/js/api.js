@@ -63,6 +63,9 @@ export const api = {
 
   listSkills: () => invoke("list_skills"),
   installSkillPath: (source_path, target_ids) => invoke("install_skill_path", { sourcePath: source_path, targetIds: target_ids }),
+  installSkillFiles: (args) => invoke("install_skill_files", {
+    skillName: args.skillName, files: args.files, targetIds: args.targetIds, provenance: args.provenance,
+  }),
   createSkill: (name, description, body, target_ids) => invoke("create_skill", { name, description, body, targetIds: target_ids }),
   removeSkillLocal: (version_id, name) => invoke("remove_skill_local", { versionId: version_id, name }),
   unlinkSharedPath: (version_id, path) => invoke("unlink_shared_path", { versionId: version_id, path }),

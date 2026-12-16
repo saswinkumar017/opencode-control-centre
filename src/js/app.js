@@ -3398,6 +3398,95 @@ function buildSkillPreview(resolved, candidate) {
   return { files, totalBytes, problems, installName, renamed: installName !== candidate.folder };
 }
 
+function bytesToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function annotateSkillLinkTargets(preview) {
+  const row = (state.skills ?? []).find((r) => r.name === preview.installName);
+  if (!row) return;
+  $$("#skilllink-preview .target-option").forEach((label) => {
+    const cb = $(".target-cb", label);
+    const meta = $(".target-meta", label);
+    if (!cb || !meta) return;
+    const st = row.per_version?.[cb.value]?.state;
+    if (st === "local") meta.textContent = "already installed — will be recycled";
+    else if (st === "shared") meta.textContent = "shared copy exists";
+  });
+}
+
+async function installSkillLink() {
+  const st = skillLinkState;
+  const status = $("#skilllink-status");
+  const btn = $("#skilllink-install");
+  if (!st?.preview || !status) return;
+  const targets = readTargets("skilllink");
+  const showError = (msg) => {
+    status.innerHTML = `<span class="vc-error">${icon("alert", 14)}<span>${esc(msg)}</span></span>`;
+  };
+  if (!targets.length) { showError("Pick at least one installation to install into."); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const { resolved, preview } = st;
+    const toFetch = preview.files.filter((f) => !f.submodule);
+    status.textContent = `Downloading ${toFetch.length} file${toFetch.length === 1 ? "" : "s"}…`;
+    const files = [];
+    for (const f of toFetch) {
+      let res;
+      try {
+        res = await fetch(`https://raw.githubusercontent.com/${resolved.owner}/${resolved.repo}/${resolved.sha}/${f.path}`);
+      } catch {
+        throw new Error(`Could not download ${f.relPath}. Check your connection, then try again. Nothing was written.`);
+      }
+      if (!res.ok) throw new Error(`Could not download ${f.relPath} (HTTP ${res.status}). Nothing was written; try again.`);
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength !== f.size) {
+        throw new Error(`Downloaded ${f.relPath} changed size upstream (${buf.byteLength} vs ${f.size} bytes). Re-resolve and try again. Nothing was written.`);
+      }
+      files.push({ path: f.relPath, contentBase64: bytesToBase64(buf) });
+    }
+    status.textContent = `Installing “${preview.installName}” into ${targets.length} installation${targets.length === 1 ? "" : "s"}…`;
+    const outcome = await api.installSkillFiles({
+      skillName: preview.installName,
+      files,
+      targetIds: targets,
+      provenance: {
+        owner: resolved.owner,
+        repo: resolved.repo,
+        refName: resolved.refUsed,
+        sha: resolved.sha,
+        sourceUrl: `https://github.com/${resolved.owner}/${resolved.repo}`,
+      },
+    });
+    const nameOf = (id) => state.versions.find((v) => v.id === id)?.name || id;
+    const installedNames = outcome.installed.map(nameOf);
+    if (outcome.installed.length) {
+      await refreshMatrixData();
+      await refreshVersions();
+    }
+    if (outcome.failed.length) {
+      const lines = outcome.failed.map((f) => `${nameOf(f.version_id)}: ${f.error}`).join("\n");
+      showError(outcome.installed.length
+        ? `Installed into ${installedNames.join(", ")}. Failed:\n${lines}`
+        : `Nothing was installed.\n${lines}`);
+      toast(outcome.installed.length ? "Skill installed into some installations" : "Install failed", outcome.installed.length ? "info" : "error");
+      if (btn) btn.disabled = false;
+    } else {
+      status.innerHTML = `<span class="memory-ok-note">${icon("checkCircle", 16)}<span>Installed “${esc(preview.installName)}” into ${esc(installedNames.join(", "))} at commit ${esc(resolved.sha.slice(0, 7))}.</span></span>`;
+      toast(`Skill “${preview.installName}” installed`, "ok");
+    }
+  } catch (err) {
+    showError(String(err?.message ?? err));
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function renderSkillPreview() {
   const host = $("#skilllink-preview");
   if (!host || !skillLinkState) return;
@@ -3427,7 +3516,15 @@ async function renderSkillPreview() {
     <div class="skilllink-files">${fileRows || '<p class="setting-hint">No files.</p>'}</div>
     <p class="setting-hint">Plus <code>.occ-source.json</code> (provenance, added by Control Centre). Executable and binary files are copied as data — never run.</p>
     ${mdText ? `<pre class="skill-preview">${esc(mdShown + mdNote)}</pre>` : `<p class="setting-hint">Could not read SKILL.md for preview.</p>`}
-    ${problemHTML}`;
+    ${problemHTML}
+    <div class="skilllink-targets">${targetPickerHTML("skilllink")}</div>
+    <div class="skilllink-install-row">
+      <button class="btn btn-primary btn-sm" id="skilllink-install" ${preview.problems.length ? "disabled" : ""}>${icon("download", 14)} Install “${esc(preview.installName)}”</button>
+      <span class="setting-hint">${preview.problems.length ? "Fix the problems above first." : "Existing copies are moved to the recycle folder first."}</span>
+    </div>`;
+  wireTargetPicker("skilllink");
+  annotateSkillLinkTargets(preview);
+  $("#skilllink-install")?.addEventListener("click", () => void installSkillLink());
 }
 
 function openInstallSkillLinkModal() {

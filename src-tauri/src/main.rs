@@ -600,6 +600,22 @@ fn install_skill_path(
 }
 
 #[tauri::command]
+fn install_skill_files(
+    state: State<'_, AppState>,
+    skill_name: String,
+    files: Vec<configf::SkillFileInput>,
+    target_ids: Vec<String>,
+    provenance: configf::SkillProvenance,
+) -> Result<configf::SkillInstallOutcome, String> {
+    if target_ids.is_empty() {
+        return Err("Pick at least one target version".into());
+    }
+    let (aliases, default) = aliases_and_default(&state);
+    let versions = detect::light_versions(&aliases, &default);
+    configf::install_skill_files(&versions, &target_ids, &skill_name, &files, &provenance)
+}
+
+#[tauri::command]
 fn create_skill(
     state: State<'_, AppState>,
     name: String,
@@ -1155,6 +1171,7 @@ fn main() {
             save_mcp_entry,
             list_skills,
             install_skill_path,
+            install_skill_files,
             create_skill,
             remove_skill_local,
             unlink_shared_path,

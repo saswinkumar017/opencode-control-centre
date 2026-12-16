@@ -1,7 +1,7 @@
 use crate::detect;
 use crate::store::{app_data_dir, now_secs, sanitize_token};
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -805,6 +805,349 @@ pub fn preview_skill(path: &str) -> Result<String, String> {
     fs::read_to_string(&md).map_err(|e| e.to_string())
 }
 
+// ---------- install a skill from fetched files (GitHub link flow) ----------
+//
+// The webview fetches file bytes from public GitHub raw URLs (the only hosts
+// the CSP allows) and hands them here base64-encoded. This side re-validates
+// every path, count and size before writing anything, then installs per
+// target through a staging directory so a failed target never leaves a
+// half-written skill behind. Existing copies are recycled, never deleted.
+
+pub const SKILL_FILE_LIMIT: usize = 200;
+pub const SKILL_PER_FILE_LIMIT: usize = 5 * 1024 * 1024;
+pub const SKILL_TOTAL_LIMIT: usize = 25 * 1024 * 1024;
+pub const SKILL_PATH_LIMIT: usize = 240;
+pub const SKILL_DEPTH_LIMIT: usize = 8;
+pub const SKILL_SIDECAR_NAME: &str = ".occ-source.json";
+
+#[derive(Deserialize)]
+pub struct SkillFileInput {
+    pub path: String,
+    pub content_base64: String,
+}
+
+#[derive(Deserialize)]
+pub struct SkillProvenance {
+    pub owner: String,
+    pub repo: String,
+    pub ref_name: String,
+    pub sha: String,
+    pub source_url: String,
+}
+
+#[derive(Serialize)]
+pub struct SkillInstallFailure {
+    pub version_id: String,
+    pub error: String,
+}
+
+#[derive(Serialize)]
+pub struct SkillInstallOutcome {
+    pub installed: Vec<String>,
+    pub failed: Vec<SkillInstallFailure>,
+}
+
+fn is_reserved_windows_name(segment: &str) -> bool {
+    let base = segment.split('.').next().unwrap_or(segment).to_ascii_uppercase();
+    matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.as_bytes()[3].is_ascii_digit()
+            && base.as_bytes()[3] != b'0')
+}
+
+fn valid_skill_folder_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.len() > 64 {
+        return Err(format!(
+            "Invalid skill folder name \"{name}\": must be 1-64 characters."
+        ));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(format!(
+            "Invalid skill folder name \"{name}\": only lowercase letters, digits, '.', '_' and '-' are allowed."
+        ));
+    }
+    if name.starts_with('.') || name.ends_with('.') || name == "." || name == ".." {
+        return Err(format!(
+            "Invalid skill folder name \"{name}\": must not start or end with a dot."
+        ));
+    }
+    if is_reserved_windows_name(name) {
+        return Err(format!(
+            "Invalid skill folder name \"{name}\": reserved Windows device name."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_skill_relpath(path: &str) -> Result<(), String> {
+    let bad = |why: &str| format!("Invalid file path \"{path}\": {why}.");
+    if path.is_empty() {
+        return Err(bad("empty path"));
+    }
+    if path.chars().count() > SKILL_PATH_LIMIT {
+        return Err(bad(&format!("longer than {SKILL_PATH_LIMIT} characters")));
+    }
+    if path.contains('\\') {
+        return Err(bad("backslashes are not allowed, use '/'"));
+    }
+    if path.contains(':') {
+        return Err(bad("drive letters and ':' are not allowed"));
+    }
+    if path.chars().any(|c| c.is_control()) {
+        return Err(bad("control characters are not allowed"));
+    }
+    if path.starts_with('/') {
+        return Err(bad("absolute paths are not allowed"));
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    if segments.len() > SKILL_DEPTH_LIMIT {
+        return Err(bad(&format!("more than {SKILL_DEPTH_LIMIT} levels deep")));
+    }
+    for seg in segments {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(bad("empty, '.' or '..' segment"));
+        }
+        if seg.ends_with('.') || seg.ends_with(' ') {
+            return Err(bad(&format!("\"{seg}\" ends with a dot or space")));
+        }
+        if is_reserved_windows_name(seg) {
+            return Err(bad(&format!("\"{seg}\" is a reserved Windows name")));
+        }
+    }
+    Ok(())
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn value(b: u8) -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("invalid base64 character".into()),
+        }
+    }
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.len() % 4 == 1 {
+        return Err("invalid base64 length".into());
+    }
+    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let rem = bytes.len() - i;
+        if rem >= 4 {
+            let chunk = &bytes[i..i + 4];
+            let pad = match chunk.iter().position(|&b| b == b'=') {
+                None => 0,
+                Some(p) => {
+                    if p < 2 || chunk[p..].iter().any(|&b| b != b'=') {
+                        return Err("misplaced base64 padding".into());
+                    }
+                    4 - p
+                }
+            };
+            if pad > 0 && i + 4 != bytes.len() {
+                return Err("misplaced base64 padding".into());
+            }
+            let mut vals = [0u8; 4];
+            for (j, &b) in chunk.iter().enumerate() {
+                vals[j] = if b == b'=' { 0 } else { value(b)? };
+            }
+            let n = ((vals[0] as u32) << 18) | ((vals[1] as u32) << 12) | ((vals[2] as u32) << 6) | vals[3] as u32;
+            out.push((n >> 16) as u8);
+            if pad < 2 {
+                out.push((n >> 8) as u8);
+            }
+            if pad < 1 {
+                out.push(n as u8);
+            }
+            i += 4;
+        } else {
+            // Tolerate missing padding in the final partial quantum.
+            let mut vals = [0u8; 4];
+            for (j, &b) in bytes[i..].iter().enumerate() {
+                if b == b'=' {
+                    return Err("misplaced base64 padding".into());
+                }
+                vals[j] = value(b)?;
+            }
+            let n = ((vals[0] as u32) << 18) | ((vals[1] as u32) << 12) | ((vals[2] as u32) << 6);
+            out.push((n >> 16) as u8);
+            if rem == 3 {
+                out.push((n >> 8) as u8);
+            }
+            i = bytes.len();
+        }
+    }
+    Ok(out)
+}
+
+fn iso_now() -> String {
+    let secs = now_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let mut days_since_epoch = days;
+    let mut y = 1970i64;
+    loop {
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+        let diy = if leap { 366 } else { 365 };
+        if days_since_epoch < diy {
+            break;
+        }
+        days_since_epoch -= diy;
+        y += 1;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let month_days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut m = 0usize;
+    while days_since_epoch >= month_days[m] as i64 {
+        days_since_epoch -= month_days[m] as i64;
+        m += 1;
+    }
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y,
+        m + 1,
+        days_since_epoch + 1,
+        h,
+        mi,
+        s
+    )
+}
+
+pub fn install_skill_files(
+    versions: &[detect::VersionInfo],
+    target_ids: &[String],
+    skill_name: &str,
+    files: &[SkillFileInput],
+    provenance: &SkillProvenance,
+) -> Result<SkillInstallOutcome, String> {
+    valid_skill_folder_name(skill_name)?;
+    if files.is_empty() {
+        return Err("No files to install.".into());
+    }
+    if files.len() > SKILL_FILE_LIMIT {
+        return Err(format!(
+            "Skill has {} files; the limit is {}.",
+            files.len(),
+            SKILL_FILE_LIMIT
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut decoded: Vec<(String, Vec<u8>)> = Vec::with_capacity(files.len());
+    let mut total = 0usize;
+    for f in files {
+        validate_skill_relpath(&f.path)?;
+        if f.path == SKILL_SIDECAR_NAME {
+            return Err(format!(
+                "The file list already contains {SKILL_SIDECAR_NAME}, which the installer reserves for provenance."
+            ));
+        }
+        if !seen.insert(f.path.to_ascii_lowercase()) {
+            return Err(format!("Duplicate file \"{}\" in the skill.", f.path));
+        }
+        let bytes = decode_base64(&f.content_base64).map_err(|e| format!("File \"{}\": {e}.", f.path))?;
+        if bytes.len() > SKILL_PER_FILE_LIMIT {
+            return Err(format!(
+                "File \"{}\" is {} bytes; the per-file limit is {}.",
+                f.path,
+                bytes.len(),
+                SKILL_PER_FILE_LIMIT
+            ));
+        }
+        total += bytes.len();
+        if total > SKILL_TOTAL_LIMIT {
+            return Err(format!(
+                "Skill exceeds the total size limit of {} bytes.",
+                SKILL_TOTAL_LIMIT
+            ));
+        }
+        decoded.push((f.path.clone(), bytes));
+    }
+    if !decoded.iter().any(|(p, _)| p == "SKILL.md") {
+        return Err("The file list has no SKILL.md at the skill root.".into());
+    }
+
+    let sidecar = serde_json::to_string_pretty(&serde_json::json!({
+        "source": "github",
+        "owner": provenance.owner,
+        "repo": provenance.repo,
+        "url": provenance.source_url,
+        "ref": provenance.ref_name,
+        "sha": provenance.sha,
+        "skillName": skill_name,
+        "installedVia": "opencode-control-centre",
+        "fetchedAt": iso_now(),
+    }))
+    .map_err(|e| e.to_string())?;
+
+    let mut outcome = SkillInstallOutcome {
+        installed: Vec::new(),
+        failed: Vec::new(),
+    };
+    for id in target_ids {
+        let attempt = (|| -> Result<(), String> {
+            let v = versions
+                .iter()
+                .find(|v| &v.id == id)
+                .ok_or_else(|| format!("Unknown installation \"{id}\""))?;
+            let skills_root = PathBuf::from(&v.config_dir).join("skills");
+            fs::create_dir_all(&skills_root)
+                .map_err(|e| format!("Could not create {}: {}", skills_root.display(), e))?;
+            let staging = skills_root.join(format!(
+                ".occ-staging-{}-{}-{}",
+                skill_name,
+                now_secs(),
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&staging);
+            let write_result = (|| -> Result<(), String> {
+                for (rel, bytes) in &decoded {
+                    let dest = staging.join(rel);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("Could not create {}: {}", parent.display(), e))?;
+                    }
+                    fs::write(&dest, bytes).map_err(|e| format!("Could not write {}: {}", dest.display(), e))?;
+                }
+                fs::write(staging.join(SKILL_SIDECAR_NAME), &sidecar)
+                    .map_err(|e| format!("Could not write provenance file: {e}"))?;
+                Ok(())
+            })();
+            if let Err(e) = write_result {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(e);
+            }
+            let dest = skills_root.join(skill_name);
+            if dest.exists() {
+                if let Err(e) = move_to_recycle(&dest, &v.id, skill_name) {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(format!("Could not recycle the existing copy: {e}"));
+                }
+            }
+            fs::rename(&staging, &dest).map_err(|e| {
+                let _ = fs::remove_dir_all(&staging);
+                format!("Could not move the staged skill into place: {e}")
+            })?;
+            Ok(())
+        })();
+        match attempt {
+            Ok(()) => outcome.installed.push(id.clone()),
+            Err(error) => outcome.failed.push(SkillInstallFailure {
+                version_id: id.clone(),
+                error,
+            }),
+        }
+    }
+    Ok(outcome)
+}
+
 /// Backup + atomically write a full config document (used by "Edit raw JSON").
 pub fn save_config_raw_doc(version: &detect::VersionInfo, doc: &Value) -> Result<(), String> {
     let path = PathBuf::from(&version.config_file);
@@ -1109,5 +1452,69 @@ mod tests {
         assert!(read_backup("../evil").is_err());
         assert!(read_backup("v1/../../evil.json").is_err());
         assert!(read_backup("v1/sub/evil.json").is_err());
+    }
+
+    #[test]
+    fn skill_link_base64_round_trips() {
+        assert_eq!(decode_base64("").unwrap(), Vec::<u8>::new());
+        assert_eq!(decode_base64("aGk=").unwrap(), b"hi");
+        assert_eq!(decode_base64("aGk").unwrap(), b"hi");
+        let all: Vec<u8> = (0u8..=255).collect();
+        let encoded = {
+            // Encoder mirrors the alphabet decode expects.
+            const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let mut s = String::new();
+            for chunk in all.chunks(3) {
+                let b0 = chunk[0] as u32;
+                let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+                let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+                let n = (b0 << 16) | (b1 << 8) | b2;
+                s.push(ALPHABET[(n >> 18) as usize & 63] as char);
+                s.push(ALPHABET[(n >> 12) as usize & 63] as char);
+                s.push(if chunk.len() > 1 {
+                    ALPHABET[(n >> 6) as usize & 63] as char
+                } else {
+                    '='
+                });
+                s.push(if chunk.len() > 2 {
+                    ALPHABET[n as usize & 63] as char
+                } else {
+                    '='
+                });
+            }
+            s
+        };
+        assert_eq!(decode_base64(&encoded).unwrap(), all);
+        assert!(decode_base64("a!k=").is_err());
+        assert!(decode_base64("a===").is_err());
+        assert!(decode_base64("ab=c").is_err());
+    }
+
+    #[test]
+    fn skill_link_paths_are_validated() {
+        assert!(validate_skill_relpath("SKILL.md").is_ok());
+        assert!(validate_skill_relpath("scripts/run.py").is_ok());
+        assert!(validate_skill_relpath("../evil.md").is_err());
+        assert!(validate_skill_relpath("a/../../evil.md").is_err());
+        assert!(validate_skill_relpath("/abs.md").is_err());
+        assert!(validate_skill_relpath("C:/evil.md").is_err());
+        assert!(validate_skill_relpath("dir\\evil.md").is_err());
+        assert!(validate_skill_relpath("CON.txt").is_err());
+        assert!(validate_skill_relpath("trailing.").is_err());
+        assert!(validate_skill_relpath("trailing ").is_err());
+        assert!(validate_skill_relpath("").is_err());
+        assert!(validate_skill_relpath(&"a/".repeat(200)).is_err());
+    }
+
+    #[test]
+    fn skill_link_folder_names_are_validated() {
+        assert!(valid_skill_folder_name("find-skills").is_ok());
+        assert!(valid_skill_folder_name("docx").is_ok());
+        assert!(valid_skill_folder_name("").is_err());
+        assert!(valid_skill_folder_name("Has Spaces").is_err());
+        assert!(valid_skill_folder_name("UPPER").is_err());
+        assert!(valid_skill_folder_name("..").is_err());
+        assert!(valid_skill_folder_name(".hidden").is_err());
+        assert!(valid_skill_folder_name("con").is_err());
     }
 }
