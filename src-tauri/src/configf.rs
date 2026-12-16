@@ -821,12 +821,14 @@ pub const SKILL_DEPTH_LIMIT: usize = 8;
 pub const SKILL_SIDECAR_NAME: &str = ".occ-source.json";
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkillFileInput {
     pub path: String,
     pub content_base64: String,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SkillProvenance {
     pub owner: String,
     pub repo: String,
